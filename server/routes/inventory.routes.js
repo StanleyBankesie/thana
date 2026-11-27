@@ -1364,6 +1364,14 @@ router.get(
       await ensureItemGroupTables();
       // Assuming other tables are ensured elsewhere, but we at least handle the basic ones.
       const { companyId = null } = req.scope || {};
+      const branchIdsStr = req.scope?.branchIdsStr || '';
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
+      const branchFilterGroups = !shareItems && branchIdsStr
+        ? "AND (g.branch_id IS NULL OR FIND_IN_SET(g.branch_id, :branchIdsStr))"
+        : "";
+      const branchFilterCategories = !shareItems && branchIdsStr
+        ? "AND (c.branch_id IS NULL OR FIND_IN_SET(c.branch_id, :branchIdsStr))"
+        : "";
 
       const uoms = await query(
         "SELECT id, uom_code, uom_name FROM inv_uom WHERE is_active = 1 ORDER BY uom_name ASC",
@@ -1373,7 +1381,7 @@ router.get(
         { companyId },
       ).catch(() => []);
       const categories = await query(
-        `SELECT c.id, c.category_code, c.category_name, c.item_group_id,
+        `SELECT c.id, c.category_code, c.category_name, c.item_group_id, c.branch_id,
                 g.group_code AS item_group_code, g.group_name AS item_group_name,
                 g.item_type_id,
                 t.type_code AS item_type_code, t.type_name AS item_type_name
@@ -1381,17 +1389,19 @@ router.get(
          LEFT JOIN inv_item_groups g ON g.id = c.item_group_id
          LEFT JOIN inv_item_types t ON t.id = g.item_type_id
          WHERE c.company_id = :companyId AND c.is_active = 1
+           ${branchFilterCategories}
          ORDER BY c.category_name ASC`,
-        { companyId },
+        { companyId, branchIdsStr },
       ).catch(() => []);
       const itemGroups = await query(
-        `SELECT g.id, g.group_code, g.group_name, g.item_type_id,
+        `SELECT g.id, g.group_code, g.group_name, g.item_type_id, g.branch_id,
                 t.type_code AS item_type_code, t.type_name AS item_type_name
          FROM inv_item_groups g
          LEFT JOIN inv_item_types t ON t.id = g.item_type_id
          WHERE g.company_id = :companyId AND g.is_active = 1
+           ${branchFilterGroups}
          ORDER BY g.group_name ASC`,
-        { companyId },
+        { companyId, branchIdsStr },
       ).catch(() => []);
 
       // Fetch finance lookups
@@ -5839,10 +5849,13 @@ router.get(
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
-      const { companyId } = req.scope || {};
+      const { companyId, branchId = null } = req.scope || {};
+      const branchIdsStr = req.scope?.branchIdsStr || '';
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const rows = await query(
         `
         SELECT g.id, g.group_code, g.group_name, g.item_type_id, g.parent_group_id,
+               g.branch_id,
                CASE WHEN g.is_active = 1 THEN 1 ELSE 0 END AS is_active,
                t.type_code AS item_type_code,
                t.type_name AS item_type_name,
@@ -5854,9 +5867,10 @@ router.get(
           LEFT JOIN inv_item_groups p ON p.id = g.parent_group_id
         LEFT JOIN adm_users u ON u.id = g.created_by
          WHERE (g.company_id = :companyId OR g.company_id IS NULL OR g.company_id = 0)
+           ${!shareItems && branchIdsStr ? "AND (g.branch_id IS NULL OR FIND_IN_SET(g.branch_id, :branchIdsStr))" : ""}
          ORDER BY g.group_name ASC
         `,
-        { companyId },
+        { companyId, branchIdsStr },
       );
       res.json({ items: rows || [] });
     } catch (e) {
@@ -5872,10 +5886,13 @@ router.get(
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
-      const { companyId } = req.scope || {};
+      const { companyId, branchId = null } = req.scope || {};
+      const branchIdsStr = req.scope?.branchIdsStr || '';
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const rows = await query(
         `
         SELECT c.id, c.category_code, c.category_name, c.item_group_id, c.parent_category_id,
+               c.branch_id,
                CASE WHEN c.is_active = 1 THEN 1 ELSE 0 END AS is_active,
                g.group_code AS item_group_code,
                g.group_name AS item_group_name,
@@ -5891,9 +5908,10 @@ router.get(
           LEFT JOIN inv_item_categories p ON p.id = c.parent_category_id
         LEFT JOIN adm_users u ON u.id = c.created_by
          WHERE (c.company_id = :companyId OR c.company_id IS NULL OR c.company_id = 0)
+           ${!shareItems && branchIdsStr ? "AND (c.branch_id IS NULL OR FIND_IN_SET(c.branch_id, :branchIdsStr))" : ""}
          ORDER BY c.category_name ASC
         `,
-        { companyId },
+        { companyId, branchIdsStr },
       );
       res.json({ items: rows || [] });
     } catch (e) {

@@ -230,7 +230,8 @@
   .input::placeholder,
   input::placeholder,
   textarea::placeholder {
-    @apply text-slate-500 dark:text-slate-400 text-sm font-normal;
+    @apply text-slate-500 dark:text-slate-400 text-xs font-normal;
+    font-size: 0.75rem !important;
   }
   select.input {
     min-height: 42px;
@@ -270,6 +271,7 @@
   }
   .login-input::placeholder {
     @apply text-slate-500 dark:text-slate-400;
+    font-size: 0.75rem !important;
   }
   .login-input:focus {
     @apply border-brand-500 ring-4 ring-brand-500/15;
@@ -1924,4 +1926,28 @@ html.dark select:-webkit-autofill,
   box-shadow: 0 0 0px 1000px #0f172a inset !important;
   caret-color: #f8fafc !important;
   transition: background-color 5000s ease-in-out 0s;
+}
+
+/* ==========================================================================
+   GLOBAL REDUCED PLACEHOLDER SIZE SYSTEM
+   Reduces placeholder font size universally across all inputs, textareas,
+   search fields, selects, and Ant Design components in both light & dark mode.
+   ========================================================================== */
+::placeholder,
+input::placeholder,
+textarea::placeholder,
+.input::placeholder,
+.login-input::placeholder,
+.ant-input::placeholder,
+.ant-select-selection-placeholder,
+.ant-picker-input > input::placeholder,
+input::-webkit-input-placeholder,
+textarea::-webkit-input-placeholder,
+input::-moz-placeholder,
+textarea::-moz-placeholder,
+input:-ms-input-placeholder,
+textarea:-ms-input-placeholder {
+  font-size: 0.75rem !important; /* 12px (text-xs) */
+  font-weight: 400 !important;
+  line-height: normal !important;
 }
