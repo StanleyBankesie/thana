@@ -1458,9 +1458,14 @@ router.get(
         "SELECT id, code, name, rate_percent FROM fin_tax_codes WHERE company_id = :companyId AND is_active = 1",
         { companyId },
       ).catch(() => []);
+      const accColCheck = await query(
+        "SELECT COUNT(*) AS c FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'fin_accounts' AND column_name = 'branch_id'",
+      ).catch(() => []);
+      const hasAccBranchCol = Number(accColCheck?.[0]?.c || 0) > 0;
       const accounts = await query(
         `
       SELECT a.id, a.code, a.name, g.nature,
+          ${hasAccBranchCol ? "a.branch_id," : ""}
           a.created_at,
           u.username AS created_by_name
          FROM fin_accounts a 

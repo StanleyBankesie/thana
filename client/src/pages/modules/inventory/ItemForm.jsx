@@ -71,6 +71,49 @@ function findInventoryTypeCode(typesList) {
     : "INVENTORY";
 }
 
+function findDefaultAccountIds(accountsList, branchId) {
+  const accs = Array.isArray(accountsList) ? accountsList : [];
+  const targetBranchId = Number(branchId || 0);
+
+  const matchBranch = (a) =>
+    targetBranchId > 0 && Number(a.branch_id || 0) === targetBranchId;
+
+  const purchasePool = accs.filter(
+    (a) =>
+      !a.nature ||
+      a.nature.toUpperCase() === "EXPENSE" ||
+      a.nature.toUpperCase() === "ASSET",
+  );
+  const branchPurchasePool = purchasePool.filter(matchBranch);
+  const defaultPurchase =
+    branchPurchasePool.find(
+      (a) =>
+        String(a.nature || "").toUpperCase() === "EXPENSE" &&
+        /purchase|cogs|cost/i.test(`${a.name || ""} ${a.code || ""}`),
+    ) ||
+    branchPurchasePool.find(
+      (a) => String(a.nature || "").toUpperCase() === "EXPENSE",
+    ) ||
+    branchPurchasePool[0] ||
+    accs.find((a) => String(a.id) === "36");
+
+  const salesPool = accs.filter(
+    (a) => !a.nature || a.nature.toUpperCase() === "INCOME",
+  );
+  const branchSalesPool = salesPool.filter(matchBranch);
+  const defaultSales =
+    branchSalesPool.find((a) =>
+      /sales|revenue/i.test(`${a.name || ""} ${a.code || ""}`),
+    ) ||
+    branchSalesPool[0] ||
+    accs.find((a) => String(a.id) === "123");
+
+  return {
+    purchase_account_id: defaultPurchase ? String(defaultPurchase.id) : "",
+    sales_account_id: defaultSales ? String(defaultSales.id) : "",
+  };
+}
+
 /**
  * Apple-style accessible toggle switch component
  */
@@ -346,10 +389,28 @@ export default function ItemForm({
         const accs = Array.isArray(d.accounts) ? d.accounts : [];
         setAccounts(accs);
         if (isNew) {
+          const matchedForAcc =
+            (activeBranchId &&
+              loadedBranches.find(
+                (b) =>
+                  String(b.id) === String(activeBranchId) ||
+                  Number(b.id) === Number(activeBranchId) ||
+                  (b.code &&
+                    String(b.code).toLowerCase() ===
+                      String(activeBranchId).toLowerCase()) ||
+                  (b.name &&
+                    String(b.name).toLowerCase() ===
+                      String(activeBranchId).toLowerCase()),
+              )) ||
+            loadedBranches[0];
+          const resolvedBranchId = matchedForAcc
+            ? String(matchedForAcc.id)
+            : activeBranchId;
+          const defaults = findDefaultAccountIds(accs, resolvedBranchId);
           setFormData((prev) => ({
             ...prev,
-            purchase_account_id: "36",
-            sales_account_id: "123",
+            purchase_account_id: defaults.purchase_account_id,
+            sales_account_id: defaults.sales_account_id,
           }));
         }
         const taxList = Array.isArray(d.taxes) ? d.taxes : [];
@@ -524,10 +585,28 @@ export default function ItemForm({
           : [];
         setAccounts(fallbackAccs);
         if (isNew) {
+          const matchedForAcc =
+            (activeBranchId &&
+              fallbackBranches.find(
+                (b) =>
+                  String(b.id) === String(activeBranchId) ||
+                  Number(b.id) === Number(activeBranchId) ||
+                  (b.code &&
+                    String(b.code).toLowerCase() ===
+                      String(activeBranchId).toLowerCase()) ||
+                  (b.name &&
+                    String(b.name).toLowerCase() ===
+                      String(activeBranchId).toLowerCase()),
+              )) ||
+            fallbackBranches[0];
+          const resolvedBranchId = matchedForAcc
+            ? String(matchedForAcc.id)
+            : activeBranchId;
+          const defaults = findDefaultAccountIds(fallbackAccs, resolvedBranchId);
           setFormData((prev) => ({
             ...prev,
-            purchase_account_id: "36",
-            sales_account_id: "123",
+            purchase_account_id: defaults.purchase_account_id,
+            sales_account_id: defaults.sales_account_id,
           }));
         }
         const fallbackTaxes = Array.isArray(taxesRes.data?.items)
@@ -904,6 +983,11 @@ export default function ItemForm({
       const next = { ...prev, opening_warehouse_id: whId };
       if (selectedWh?.branch_id) {
         next.branch_id = String(selectedWh.branch_id);
+        if (isNew) {
+          const defaults = findDefaultAccountIds(accounts, selectedWh.branch_id);
+          if (defaults.purchase_account_id) next.purchase_account_id = defaults.purchase_account_id;
+          if (defaults.sales_account_id) next.sales_account_id = defaults.sales_account_id;
+        }
       }
       return next;
     });
@@ -1580,9 +1664,20 @@ export default function ItemForm({
                         <select
                           className="input w-full"
                           value={formData.branch_id || ""}
-                          onChange={(e) =>
-                            setFormData({ ...formData, branch_id: e.target.value })
-                          }
+                          onChange={(e) => {
+                            const newBranchId = e.target.value;
+                            if (isNew) {
+                              const defaults = findDefaultAccountIds(accounts, newBranchId);
+                              setFormData((prev) => ({
+                                ...prev,
+                                branch_id: newBranchId,
+                                purchase_account_id: defaults.purchase_account_id || prev.purchase_account_id,
+                                sales_account_id: defaults.sales_account_id || prev.sales_account_id,
+                              }));
+                            } else {
+                              setFormData({ ...formData, branch_id: newBranchId });
+                            }
+                          }}
                           required
                           aria-required="true"
                         >

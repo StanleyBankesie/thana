@@ -6,6 +6,15 @@
 
 import React from "react";
 
+function isChunkLoadError(error) {
+  const msg = String(error?.message || error || "");
+  return (
+    msg.includes("Failed to fetch dynamically imported module") ||
+    msg.includes("Importing a module script failed") ||
+    /Loading chunk [\w-]+ failed/i.test(msg)
+  );
+}
+
 /**
  * ErrorBoundary component class
  * Wraps other components to catch rendering errors.
@@ -26,12 +35,24 @@ export default class ErrorBoundary extends React.Component {
   }
 
   /**
-   * Logs error information.
+   * Logs error information and auto-reloads once on stale chunk load errors.
    * @param {Error} error - The error caught.
    * @param {Object} info - Additional component stack info.
    */
   componentDidCatch(error, info) {
     console.error("ErrorBoundary caught:", error, info);
+    if (isChunkLoadError(error)) {
+      try {
+        const key = "omnisuite_chunk_reload_at";
+        const last = Number(sessionStorage.getItem(key) || 0);
+        if (Date.now() - last > 10000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {
+        window.location.reload();
+      }
+    }
   }
 
   /**
@@ -51,7 +72,13 @@ export default class ErrorBoundary extends React.Component {
             The application encountered an unexpected error. Please try refreshing the page.
           </p>
           <button
-            onClick={() => this.setState({ hasError: false, error: null })}
+            onClick={() => {
+              if (isChunkLoadError(this.state.error)) {
+                window.location.reload();
+              } else {
+                this.setState({ hasError: false, error: null });
+              }
+            }}
             style={{
               padding: "12px 32px", fontSize: "16px", fontWeight: 600,
               color: "#fff", background: "#0d6efd", border: "none",
