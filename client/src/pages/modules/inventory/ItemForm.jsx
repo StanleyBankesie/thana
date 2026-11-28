@@ -647,8 +647,8 @@ export default function ItemForm({
           safety_stock: Number(it.safety_stock || 0),
           vat_on_purchase_id: it.vat_on_purchase_id || "",
           vat_on_sales_id: it.vat_on_sales_id || "",
-          purchase_account_id: it.purchase_account_id || "",
-          sales_account_id: it.sales_account_id || "",
+          purchase_account_id: it.purchase_account_id ? String(it.purchase_account_id) : "",
+          sales_account_id: it.sales_account_id ? String(it.sales_account_id) : "",
           service_item: String(it.service_item || "").toUpperCase() === "Y",
           is_stockable:
             it.is_stockable !== null && it.is_stockable !== undefined

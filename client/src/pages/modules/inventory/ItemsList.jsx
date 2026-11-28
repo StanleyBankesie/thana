@@ -987,10 +987,10 @@ export default function ItemsList() {
           const resolvedVatSalId = (Number(rawVatSal) > 0 ? Number(rawVatSal) : null) || taxCodeToId.get(rawVatSal) || null;
 
           const rawPurAcc = String(rowData.PURCHASE_ACCOUNT_ID || rowData.PURCHASE_ACCOUNT_CODE || rowData.PURCHASE_ACCOUNT || "").trim().toUpperCase();
-          const resolvedPurAccId = (Number(rawPurAcc) > 0 ? Number(rawPurAcc) : null) || accountCodeToId.get(rawPurAcc) || null;
+          const resolvedPurAccId = accountCodeToId.get(rawPurAcc) || (Number(rawPurAcc) > 0 ? Number(rawPurAcc) : null) || null;
 
           const rawSalAcc = String(rowData.SALES_ACCOUNT_ID || rowData.SALES_ACCOUNT_CODE || rowData.SALES_ACCOUNT || "").trim().toUpperCase();
-          const resolvedSalAccId = (Number(rawSalAcc) > 0 ? Number(rawSalAcc) : null) || accountCodeToId.get(rawSalAcc) || null;
+          const resolvedSalAccId = accountCodeToId.get(rawSalAcc) || (Number(rawSalAcc) > 0 ? Number(rawSalAcc) : null) || null;
 
           const itemTypeStr = r.preview?.item_type || rowData.ITEM_TYPE || "";
           const typeNorm = String(itemTypeStr).toUpperCase().replace(/[-_\s]/g, "");
@@ -1140,10 +1140,10 @@ export default function ItemsList() {
         const resolvedVatSalId = (Number(rawVatSal) > 0 ? Number(rawVatSal) : null) || taxCodeToId.get(rawVatSal) || null;
 
         const rawPurAcc = String(rowData.PURCHASE_ACCOUNT_ID || rowData.PURCHASE_ACCOUNT_CODE || rowData.PURCHASE_ACCOUNT || "").trim().toUpperCase();
-        const resolvedPurAccId = (Number(rawPurAcc) > 0 ? Number(rawPurAcc) : null) || accountCodeToId.get(rawPurAcc) || null;
+        const resolvedPurAccId = accountCodeToId.get(rawPurAcc) || (Number(rawPurAcc) > 0 ? Number(rawPurAcc) : null) || null;
 
         const rawSalAcc = String(rowData.SALES_ACCOUNT_ID || rowData.SALES_ACCOUNT_CODE || rowData.SALES_ACCOUNT || "").trim().toUpperCase();
-        const resolvedSalAccId = (Number(rawSalAcc) > 0 ? Number(rawSalAcc) : null) || accountCodeToId.get(rawSalAcc) || null;
+        const resolvedSalAccId = accountCodeToId.get(rawSalAcc) || (Number(rawSalAcc) > 0 ? Number(rawSalAcc) : null) || null;
 
         const itemTypeStr = r.preview?.item_type || rowData.ITEM_TYPE || "";
         const typeNorm = String(itemTypeStr).toUpperCase().replace(/[-_\s]/g, "");

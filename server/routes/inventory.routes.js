@@ -309,6 +309,7 @@ export async function ensureItemsTable() {
   await query(`ALTER TABLE inv_items ADD COLUMN is_sellable CHAR(1) NOT NULL DEFAULT 'Y'`).catch(() => {});
   await query(`ALTER TABLE inv_items ADD COLUMN is_purchasable CHAR(1) NOT NULL DEFAULT 'Y'`).catch(() => {});
   await query(`ALTER TABLE inv_items ADD COLUMN branch_id BIGINT UNSIGNED NULL DEFAULT 1`).catch(() => {});
+  await query(`ALTER TABLE inv_items ADD COLUMN warehouse_id BIGINT UNSIGNED NULL`).catch(() => {});
   await query(`ALTER TABLE inv_items ADD COLUMN image_url VARCHAR(500) NULL`).catch(() => {});
   await query(`ALTER TABLE inv_items ADD KEY idx_item_branch (company_id, branch_id)`).catch(() => {});
   await query(`UPDATE inv_items SET item_group_id = group_id WHERE item_group_id IS NULL AND group_id IS NOT NULL`).catch(() => {});
@@ -10239,7 +10240,7 @@ router.get("/items/:id", requireAuth, async (req, res, next) => {
     if (!id) throw httpError(400, "VALIDATION_ERROR", "Invalid id");
     const [item] = await query(
       `SELECT i.*,
-          (SELECT sb.warehouse_id FROM inv_stock_balances sb WHERE sb.item_id = i.id AND sb.company_id = i.company_id ORDER BY sb.qty DESC LIMIT 1) AS warehouse_id,
+          COALESCE(i.warehouse_id, (SELECT sb.warehouse_id FROM inv_stock_balances sb WHERE sb.item_id = i.id AND sb.company_id = i.company_id ORDER BY sb.qty DESC LIMIT 1)) AS warehouse_id,
           u.username AS created_by_name
          FROM inv_items i
         LEFT JOIN adm_users u ON u.id = i.created_by
@@ -10472,10 +10473,10 @@ router.post(
           const vatOnSalesId = toNumber(item.vat_on_sales_id) || (rawVatSal ? taxMap.get(rawVatSal) : null) || null;
 
           const rawPurAcc = String(item.purchase_account_id || item.purchase_account_code || item.purchase_account || "").trim().toUpperCase();
-          const purchaseAccountId = toNumber(item.purchase_account_id) || (rawPurAcc ? accMap.get(rawPurAcc) : null) || null;
+          const purchaseAccountId = (rawPurAcc ? accMap.get(rawPurAcc) : null) || toNumber(item.purchase_account_id) || null;
 
           const rawSalAcc = String(item.sales_account_id || item.sales_account_code || item.sales_account || "").trim().toUpperCase();
-          const salesAccountId = toNumber(item.sales_account_id) || (rawSalAcc ? accMap.get(rawSalAcc) : null) || null;
+          const salesAccountId = (rawSalAcc ? accMap.get(rawSalAcc) : null) || toNumber(item.sales_account_id) || null;
 
           const itemTypeUpper = String(itemType || "").toUpperCase().trim();
           const normItemType = itemTypeUpper.replace(/[-_\s]/g, "");
@@ -10543,6 +10544,7 @@ router.post(
               await conn.execute(
                 `UPDATE inv_items SET
                   branch_id = COALESCE(:branchId, branch_id),
+                  warehouse_id = COALESCE(:warehouseId, warehouse_id),
                   item_code = :effectiveCode,
                   item_name = :itemName, uom = :uom, item_type = :itemType,
                   category_id = :categoryId, item_group_id = :itemGroupId,
@@ -10557,6 +10559,7 @@ router.post(
                  WHERE id = :itemId`,
                 {
                   branchId: whBranchId || null,
+                  warehouseId: openingWarehouseId || null,
                   effectiveCode,
                   itemName,
                   uom,
@@ -10650,14 +10653,14 @@ router.post(
             try {
               const [insertResult] = await conn.execute(
                 `INSERT INTO inv_items (
-                  company_id, branch_id, item_code, item_name, uom, item_type,
+                  company_id, branch_id, warehouse_id, item_code, item_name, uom, item_type,
                   category_id, item_group_id, cost_price, selling_price, is_active, created_by,
                   barcode, currency_id, image_url, vat_on_purchase_id, vat_on_sales_id,
                   purchase_account_id, sales_account_id, service_item, is_production_item, is_stockable, is_sellable,
                   is_purchasable, min_stock_level, max_stock_level, reorder_level, safety_stock,
                   description
                 ) VALUES (
-                  :companyId, :branchId, :itemCode, :itemName, :uom, :itemType,
+                  :companyId, :branchId, :warehouseId, :itemCode, :itemName, :uom, :itemType,
                   :categoryId, :itemGroupId, :costPrice, :sellingPrice, :isActive, :createdBy,
                   :barcode, :currencyId, :imageUrl, :vatOnPurchaseId, :vatOnSalesId,
                   :purchaseAccountId, :salesAccountId, :serviceItem, :isProductionItem, :isStockable, :isSellable,
@@ -10667,6 +10670,7 @@ router.post(
                 {
                   companyId,
                   branchId: whBranchId,
+                  warehouseId: openingWarehouseId || null,
                   itemCode,
                   itemName,
                   uom,
@@ -11090,7 +11094,7 @@ router.post(
         `
         INSERT INTO inv_items
         (
-          company_id, branch_id, item_code, item_name, uom, item_type, category_id, item_group_id,
+          company_id, branch_id, warehouse_id, item_code, item_name, uom, item_type, category_id, item_group_id,
           barcode, image_url, cost_price, selling_price, currency_id,
           vat_on_purchase_id, vat_on_sales_id, purchase_account_id, sales_account_id,
           description, min_stock_level, max_stock_level, reorder_level, safety_stock,
@@ -11098,7 +11102,7 @@ router.post(
           , created_by
         )
         VALUES (
-          :companyId, :branchId, :itemCode, :itemName, :uom, :itemType, :categoryId, :itemGroupId,
+          :companyId, :branchId, :warehouseId, :itemCode, :itemName, :uom, :itemType, :categoryId, :itemGroupId,
           :barcode, :imageUrl, :costPrice, :sellingPrice, :currencyId,
           :vatOnPurchaseId, :vatOnSalesId, :purchaseAccountId, :salesAccountId,
           :description, :minStockLevel, :maxStockLevel, :reorderLevel, :safetyStock,
@@ -11109,6 +11113,7 @@ router.post(
         {
           companyId: companyId || null,
           branchId: branchId || null,
+          warehouseId: openingWarehouseId || null,
           itemCode: itemCode || null,
           itemName: itemName || null,
           uom: uom || "PCS",
@@ -11367,6 +11372,7 @@ router.put(
         SET item_code = :itemCode,
             item_name = :itemName,
             branch_id = COALESCE(:branchId, branch_id),
+            warehouse_id = COALESCE(:warehouseId, warehouse_id),
             uom = :uom,
             item_type = :itemType,
             category_id = :categoryId,
@@ -11397,6 +11403,7 @@ router.put(
           id: id || null,
           companyId: companyId || null,
           branchId: branchId || null,
+          warehouseId: openingWarehouseId || null,
           hasImageUrl,
           imageUrl: imageUrl || null,
           itemCode: itemCode || null,
