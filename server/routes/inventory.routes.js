@@ -435,22 +435,32 @@ export async function ensureItemGroupTables() {
         { tbl }
       );
       let hasScopedIndex = false;
+      const toDrop = [];
       for (const r of idxRows || []) {
         const cols = String(r.cols || "").split(",").map((c) => c.trim());
         if (cols.includes(codeCol)) {
           if (cols.includes("branch_id")) {
             hasScopedIndex = true;
           } else {
-            await query(`ALTER TABLE ${tbl} DROP INDEX \`${r.INDEX_NAME}\``).catch(() => {});
+            toDrop.push(r.INDEX_NAME);
           }
         }
       }
       if (!hasScopedIndex) {
         await query(
-          `ALTER TABLE ${tbl} ADD UNIQUE KEY ${indexName} (company_id, branch_id, ${codeCol})`
-        ).catch(() => {});
+          `ALTER TABLE ${tbl} ADD UNIQUE KEY ${indexName}_branch (company_id, branch_id, ${codeCol})`
+        ).catch((err) => {
+          console.error(`[ensureBranchScopedUnique] Failed adding scoped index on ${tbl}:`, err?.message || err);
+        });
       }
-    } catch {}
+      for (const idx of toDrop) {
+        await query(`ALTER TABLE ${tbl} DROP INDEX \`${idx}\``).catch((err) => {
+          console.error(`[ensureBranchScopedUnique] Failed dropping old index ${idx} on ${tbl}:`, err?.message || err);
+        });
+      }
+    } catch (err) {
+      console.error(`[ensureBranchScopedUnique] Error on ${tbl}:`, err?.message || err);
+    }
   };
 
   await ensureBranchScopedUnique("inv_item_groups", "uq_group_code", "group_code");
