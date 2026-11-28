@@ -967,7 +967,7 @@ export const listItemGroups = async (req, res, next) => {
       LEFT JOIN inv_item_groups pg ON pg.id = g.parent_group_id
         LEFT JOIN adm_users u ON u.id = g.created_by
          WHERE g.company_id = :companyId
-           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR g.branch_id IS NULL OR FIND_IN_SET(g.branch_id, :branchIdsStr))" : ""}
+           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR FIND_IN_SET(g.branch_id, :branchIdsStr))" : ""}
       ORDER BY g.group_name ASC, g.id ASC
       `,
       { companyId, branchIdsStr },
@@ -993,7 +993,7 @@ export const getItemGroupById = async (req, res, next) => {
          FROM inv_item_groups g
         LEFT JOIN adm_users u ON u.id = g.created_by
          WHERE g.id = :id AND g.company_id = :companyId
-           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR g.branch_id IS NULL OR FIND_IN_SET(g.branch_id, :branchIdsStr))" : ""}
+           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR FIND_IN_SET(g.branch_id, :branchIdsStr))" : ""}
       LIMIT 1
       `,
       { id, companyId, branchIdsStr },
@@ -1112,7 +1112,7 @@ export const listItemCategories = async (req, res, next) => {
       LEFT JOIN inv_item_categories pc ON pc.id = c.parent_category_id
         LEFT JOIN adm_users u ON u.id = c.created_by
          WHERE c.company_id = :companyId
-           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR c.branch_id IS NULL OR FIND_IN_SET(c.branch_id, :branchIdsStr))" : ""}
+           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR FIND_IN_SET(c.branch_id, :branchIdsStr))" : ""}
       ORDER BY c.category_name ASC, c.id ASC
       `,
       { companyId, branchIdsStr },
@@ -1141,7 +1141,7 @@ export const getItemCategoryById = async (req, res, next) => {
         LEFT JOIN inv_item_groups g ON g.id = c.item_group_id
         LEFT JOIN adm_users u ON u.id = c.created_by
          WHERE c.id = :id AND c.company_id = :companyId
-           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR c.branch_id IS NULL OR FIND_IN_SET(c.branch_id, :branchIdsStr))" : ""}
+           ${hasBranchCol && branchIdsStr && !shareItems ? "AND (:branchIdsStr = '' OR FIND_IN_SET(c.branch_id, :branchIdsStr))" : ""}
       LIMIT 1
       `,
       { id, companyId, branchIdsStr },

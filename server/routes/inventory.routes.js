@@ -1357,6 +1357,7 @@ router.get(
   "/item-setup-lookups",
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureUomTable();
@@ -1367,10 +1368,10 @@ router.get(
       const branchIdsStr = req.scope?.branchIdsStr || '';
       const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const branchFilterGroups = !shareItems && branchIdsStr
-        ? "AND (g.branch_id IS NULL OR FIND_IN_SET(g.branch_id, :branchIdsStr))"
+        ? "AND FIND_IN_SET(g.branch_id, :branchIdsStr)"
         : "";
       const branchFilterCategories = !shareItems && branchIdsStr
-        ? "AND (c.branch_id IS NULL OR FIND_IN_SET(c.branch_id, :branchIdsStr))"
+        ? "AND FIND_IN_SET(c.branch_id, :branchIdsStr)"
         : "";
 
       const uoms = await query(
@@ -5846,6 +5847,7 @@ router.get(
   ["/item-groups", "/item-group", "/groups"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -5867,7 +5869,7 @@ router.get(
           LEFT JOIN inv_item_groups p ON p.id = g.parent_group_id
         LEFT JOIN adm_users u ON u.id = g.created_by
          WHERE (g.company_id = :companyId OR g.company_id IS NULL OR g.company_id = 0)
-           ${!shareItems && branchIdsStr ? "AND (g.branch_id IS NULL OR FIND_IN_SET(g.branch_id, :branchIdsStr))" : ""}
+           ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(g.branch_id, :branchIdsStr)" : ""}
          ORDER BY g.group_name ASC
         `,
         { companyId, branchIdsStr },
@@ -5883,6 +5885,7 @@ router.get(
   ["/categories", "/item-categories", "/item-category"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -5908,7 +5911,7 @@ router.get(
           LEFT JOIN inv_item_categories p ON p.id = c.parent_category_id
         LEFT JOIN adm_users u ON u.id = c.created_by
          WHERE (c.company_id = :companyId OR c.company_id IS NULL OR c.company_id = 0)
-           ${!shareItems && branchIdsStr ? "AND (c.branch_id IS NULL OR FIND_IN_SET(c.branch_id, :branchIdsStr))" : ""}
+           ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(c.branch_id, :branchIdsStr)" : ""}
          ORDER BY c.category_name ASC
         `,
         { companyId, branchIdsStr },
@@ -5924,6 +5927,7 @@ router.post(
   ["/item-groups", "/item-group", "/groups"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -5980,6 +5984,7 @@ router.put(
   ["/item-groups/:id", "/item-group/:id", "/groups/:id"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -6013,9 +6018,11 @@ router.put(
         );
       }
 
+      const branchIdsStr = req.scope?.branchIdsStr || '';
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0)`,
-        { id, companyId },
+        `SELECT id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item group not found");
@@ -6064,6 +6071,7 @@ router.delete(
   ["/item-groups/:id", "/item-group/:id", "/groups/:id"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -6073,9 +6081,11 @@ router.delete(
         throw httpError(400, "VALIDATION_ERROR", "Invalid id");
       }
 
+      const branchIdsStr = req.scope?.branchIdsStr || '';
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0)`,
-        { id, companyId },
+        `SELECT id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item group not found");
@@ -6188,6 +6198,7 @@ router.post(
   ["/item-categories", "/item-category", "/categories"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -6252,6 +6263,7 @@ router.put(
   ["/item-categories/:id", "/item-category/:id", "/categories/:id"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -6285,9 +6297,11 @@ router.put(
         );
       }
 
+      const branchIdsStr = req.scope?.branchIdsStr || '';
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0)`,
-        { id, companyId },
+        `SELECT id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item category not found");
@@ -6336,6 +6350,7 @@ router.delete(
   ["/item-categories/:id", "/item-category/:id", "/categories/:id"],
   requireAuth,
   requireCompanyScope,
+  requireBranchScope,
   async (req, res, next) => {
     try {
       await ensureItemGroupTables();
@@ -6345,9 +6360,11 @@ router.delete(
         throw httpError(400, "VALIDATION_ERROR", "Invalid id");
       }
 
+      const branchIdsStr = req.scope?.branchIdsStr || '';
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0)`,
-        { id, companyId },
+        `SELECT id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item category not found");
