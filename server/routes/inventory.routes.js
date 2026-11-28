@@ -313,6 +313,8 @@ export async function ensureItemsTable() {
   await query(`ALTER TABLE inv_items ADD KEY idx_item_branch (company_id, branch_id)`).catch(() => {});
   await query(`UPDATE inv_items SET item_group_id = group_id WHERE item_group_id IS NULL AND group_id IS NOT NULL`).catch(() => {});
   await query(`UPDATE inv_items SET uom = 'PCS' WHERE uom IS NULL OR uom = ''`).catch(() => {});
+  await query(`UPDATE inv_items SET company_id = 1 WHERE company_id IS NULL OR company_id = 0`).catch(() => {});
+  await query(`UPDATE inv_items SET branch_id = 1 WHERE branch_id IS NULL OR branch_id = 0`).catch(() => {});
   verifiedTables.add("inv_items");
 }
 
