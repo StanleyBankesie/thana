@@ -381,7 +381,7 @@ export async function ensureItemGroupTables() {
       created_by BIGINT UNSIGNED NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_group_code (company_id, group_code)
+      UNIQUE KEY uq_group_code (company_id, branch_id, group_code)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `).catch(() => {});
   await query(`
@@ -421,6 +421,41 @@ export async function ensureItemGroupTables() {
   }
   await query("UPDATE inv_item_categories SET company_id = 1 WHERE company_id IS NULL OR company_id = 0").catch(() => {});
   await query("UPDATE inv_item_groups SET company_id = 1 WHERE company_id IS NULL OR company_id = 0").catch(() => {});
+
+  const ensureBranchScopedUnique = async (tbl, indexName, codeCol) => {
+    try {
+      const idxRows = await query(
+        `SELECT INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cols
+         FROM information_schema.statistics
+         WHERE table_schema = DATABASE()
+           AND table_name = :tbl
+           AND NON_UNIQUE = 0
+           AND INDEX_NAME != 'PRIMARY'
+         GROUP BY INDEX_NAME`,
+        { tbl }
+      );
+      let hasScopedIndex = false;
+      for (const r of idxRows || []) {
+        const cols = String(r.cols || "").split(",").map((c) => c.trim());
+        if (cols.includes(codeCol)) {
+          if (cols.includes("branch_id")) {
+            hasScopedIndex = true;
+          } else {
+            await query(`ALTER TABLE ${tbl} DROP INDEX \`${r.INDEX_NAME}\``).catch(() => {});
+          }
+        }
+      }
+      if (!hasScopedIndex) {
+        await query(
+          `ALTER TABLE ${tbl} ADD UNIQUE KEY ${indexName} (company_id, branch_id, ${codeCol})`
+        ).catch(() => {});
+      }
+    } catch {}
+  };
+
+  await ensureBranchScopedUnique("inv_item_groups", "uq_group_code", "group_code");
+  await ensureBranchScopedUnique("inv_item_categories", "uq_cat_code", "category_code");
+
   verifiedTables.add("inv_item_groups");
 }
 
