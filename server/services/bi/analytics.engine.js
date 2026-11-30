@@ -3,6 +3,7 @@
  * Implements OLAP-style slicing, dimensional pivot computations, period comparisons, and anomaly detection.
  */
 import { query } from "../../db/pool.js";
+import { buildBranchFilter } from "../../utils/branchScope.js";
 
 /**
  * Execute multidimensional analysis query with measure, dimension, comparison, and filters
@@ -13,13 +14,19 @@ export async function runMultidimensionalAnalysis(companyId, params = {}) {
     dimension = "month",
     secondaryDimension = null,
     comparison = "PREVIOUS_PERIOD",
-    filters = {}
+    filters = {},
+    scope = null,
+    user = null,
   } = params;
 
   const { from, to, branchId, categoryId, customerId, supplierId, status } = filters;
+  const effectiveScope = scope
+    ? { ...scope, branchId: filters.branchId || scope.branchId }
+    : { branchId: branchId || null };
+  const bfSales = buildBranchFilter(effectiveScope, "s", user);
   const p = {
     companyId,
-    branchId: branchId || null,
+    ...bfSales.params,
     from: from || null,
     to: to || null,
     categoryId: categoryId || null,
@@ -28,7 +35,7 @@ export async function runMultidimensionalAnalysis(companyId, params = {}) {
     status: status || null,
   };
 
-  const whereBranchSales = "(:branchId IS NULL OR s.branch_id = :branchId OR s.branch_id IS NULL)";
+  const whereBranchSales = bfSales.clause;
   const dateRangeSales = from && to ? "AND d.full_date BETWEEN :from AND :to" : from ? "AND d.full_date >= :from" : to ? "AND d.full_date <= :to" : "";
 
   // 1. Resolve Dimension SQL Expression & Group By
@@ -150,6 +157,7 @@ export async function runMultidimensionalAnalysis(companyId, params = {}) {
       JOIN bi_dim_date d ON DATE(s.invoice_date) = d.full_date
       ${joinTable}
       WHERE (s.company_id = :companyId OR s.company_id IS NULL)
+        AND ${whereBranchSales}
         AND s.status NOT IN ('CANCELLED', 'DRAFT')
         ${dateRangeSales}
       GROUP BY ${dimExpr}
@@ -208,8 +216,15 @@ export async function runMultidimensionalAnalysis(companyId, params = {}) {
 /**
  * Automated Business Insights Engine: Evaluates operational and analytical patterns and generates business anomalies
  */
-export async function generateAutomatedInsights(companyId, branchId = null) {
-  const p = { companyId, branchId };
+export async function generateAutomatedInsights(companyId, branchId = null, scope = null, user = null) {
+  const effectiveScope = scope || { branchId };
+  const bf = buildBranchFilter(effectiveScope, "", user);
+  const bfSb = buildBranchFilter(effectiveScope, "sb", user);
+  const bfProj = buildBranchFilter(effectiveScope, "p", user);
+  const p = { companyId, ...bf.params };
+  const whereBranch = bf.clause;
+  const whereSbBranch = bfSb.clause;
+  const whereProjBranch = bfProj.clause;
   const insights = [];
 
   const [
@@ -226,16 +241,16 @@ export async function generateAutomatedInsights(companyId, branchId = null) {
         COALESCE(SUM(CASE WHEN MONTH(invoice_date)=MONTH(CURDATE()) AND YEAR(invoice_date)=YEAR(CURDATE()) THEN total_amount ELSE 0 END),0) as thisMonth,
         COALESCE(SUM(CASE WHEN MONTH(invoice_date)=MONTH(DATE_SUB(CURDATE(),INTERVAL 1 MONTH)) AND YEAR(invoice_date)=YEAR(DATE_SUB(CURDATE(),INTERVAL 1 MONTH)) THEN total_amount ELSE 0 END),0) as lastMonth
       FROM sal_invoices 
-      WHERE (company_id = :companyId OR company_id IS NULL) AND status NOT IN ('CANCELLED','DRAFT')
+      WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status NOT IN ('CANCELLED','DRAFT')
     `, p),
 
     // 2. Inventory Value vs Sales Velocity
     query(`
       SELECT 
         COALESCE(SUM(sb.qty * COALESCE(i.cost_price, i.selling_price, 0)), 0) as totalStockValue,
-        (SELECT COALESCE(SUM(total_amount), 0) FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND invoice_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) AND status NOT IN ('CANCELLED','DRAFT')) as sales30d
+        (SELECT COALESCE(SUM(total_amount), 0) FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND invoice_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) AND status NOT IN ('CANCELLED','DRAFT')) as sales30d
       FROM inv_items i
-      LEFT JOIN inv_stock_balances sb ON sb.item_id = i.id AND (sb.company_id = :companyId OR sb.company_id IS NULL)
+      LEFT JOIN inv_stock_balances sb ON sb.item_id = i.id AND (sb.company_id = :companyId OR sb.company_id IS NULL) AND ${whereSbBranch}
       WHERE (i.company_id = :companyId OR i.company_id IS NULL)
     `, p),
 
@@ -245,7 +260,7 @@ export async function generateAutomatedInsights(companyId, branchId = null) {
         COALESCE(SUM(good_qty), SUM(actual_qty), 0) as good,
         COALESCE(SUM(scrap_qty), SUM(rejected_qty), 0) as scrap
       FROM prod_job_cards 
-      WHERE (company_id = :companyId OR company_id IS NULL)
+      WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch}
     `, p),
 
     // 4. Over-Budget Projects
@@ -254,6 +269,7 @@ export async function generateAutomatedInsights(companyId, branchId = null) {
       FROM pm_projects p
       LEFT JOIN pm_expenses e ON e.project_id = p.id
       WHERE (p.company_id = :companyId OR p.company_id IS NULL)
+        AND ${whereProjBranch}
         AND COALESCE(p.project_status,'') IN ('IN_PROGRESS','active','IN PROGRESS','EXECUTION')
         AND p.budget > 0
       GROUP BY p.id, p.project_name, p.budget
@@ -265,7 +281,7 @@ export async function generateAutomatedInsights(companyId, branchId = null) {
     query(`
       SELECT i.id, i.item_name, i.item_code, COALESCE(sb.qty, 0) as qty, COALESCE(i.reorder_level, 0) as reorder_level
       FROM inv_items i
-      LEFT JOIN inv_stock_balances sb ON sb.item_id = i.id AND (sb.company_id = :companyId OR sb.company_id IS NULL)
+      LEFT JOIN inv_stock_balances sb ON sb.item_id = i.id AND (sb.company_id = :companyId OR sb.company_id IS NULL) AND ${whereSbBranch}
       WHERE (i.company_id = :companyId OR i.company_id IS NULL)
         AND COALESCE(sb.qty, 0) <= COALESCE(i.reorder_level, 0)
         AND i.reorder_level > 0
@@ -277,6 +293,7 @@ export async function generateAutomatedInsights(companyId, branchId = null) {
       SELECT COALESCE(SUM(balance_amount), 0) as overdueAr, COUNT(*) as overdueInvoices
       FROM sal_invoices
       WHERE (company_id = :companyId OR company_id IS NULL)
+        AND ${whereBranch}
         AND status NOT IN ('CANCELLED', 'DRAFT', 'PAID')
         AND due_date < CURDATE()
     `, p)

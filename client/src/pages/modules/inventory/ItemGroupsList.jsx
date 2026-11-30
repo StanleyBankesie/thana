@@ -63,6 +63,7 @@ export default function ItemGroupsList() {
   const [modalMode, setModalMode] = useState("create"); // "create" | "edit" | "view"
   const [selectedItem, setSelectedItem] = useState(null);
   const [savingModal, setSavingModal] = useState(false);
+  const [modalError, setModalError] = useState("");
 
   const [formData, setFormData] = useState({
     code: "",
@@ -261,6 +262,7 @@ const DEFAULT_PRESET_ITEM_TYPES = [
     }
 
     setShowModal(true);
+    setModalError("");
   };
 
   // Submit Modal Handler
@@ -270,23 +272,67 @@ const DEFAULT_PRESET_ITEM_TYPES = [
       return;
     }
 
-    if (!formData.name?.trim() || !formData.code?.trim()) {
-      toast.error("Please fill in Code and Name.");
+    setModalError("");
+    const trimmedCode = String(formData.code || "").trim();
+    const trimmedName = String(formData.name || "").trim();
+
+    if (!trimmedName || !trimmedCode) {
+      const msg = "Please fill in Code and Name.";
+      setModalError(msg);
+      toast.error(msg);
       return;
+    }
+
+    const checkUnique = (list, codeKeys, nameKeys, idKeys, entityLabel) => {
+      const selectedId = idKeys.map((k) => selectedItem?.[k]).find((v) => v !== undefined && v !== null);
+      const normCode = trimmedCode.toUpperCase();
+      const normName = trimmedName.toUpperCase();
+      for (const row of list || []) {
+        const rowId = idKeys.map((k) => row?.[k]).find((v) => v !== undefined && v !== null);
+        if (modalMode === "edit" && selectedId !== undefined && Number(rowId) === Number(selectedId)) {
+          continue;
+        }
+        const rowCode = codeKeys.map((k) => row?.[k]).find((v) => v !== undefined && v !== null);
+        if (rowCode && String(rowCode).trim().toUpperCase() === normCode) {
+          return `${entityLabel} code "${trimmedCode}" already exists. Please use a unique code.`;
+        }
+        const rowName = nameKeys.map((k) => row?.[k]).find((v) => v !== undefined && v !== null);
+        if (rowName && String(rowName).trim().toUpperCase() === normName) {
+          return `${entityLabel} name "${trimmedName}" already exists. Please use a unique name.`;
+        }
+      }
+      return null;
+    };
+
+    const dupConfigs = {
+      group: [groups, ["group_code", "code"], ["group_name", "name"], ["group_id", "id"], "Item group"],
+      category: [categories, ["category_code", "code"], ["category_name", "name"], ["category_id", "id"], "Item category"],
+      type: [itemTypes, ["type_code", "code"], ["type_name", "name"], ["type_id", "id"], "Item type"],
+      uom: [uoms, ["uom_code", "code"], ["uom_name", "name"], ["id"], "Unit of measure"],
+    };
+    if (dupConfigs[modalType]) {
+      const dupMsg = checkUnique(...dupConfigs[modalType]);
+      if (dupMsg) {
+        setModalError(dupMsg);
+        toast.error(dupMsg);
+        return;
+      }
     }
 
     setSavingModal(true);
     try {
       if (modalType === "group") {
         if (!formData.item_type_id) {
-          toast.error("Please select an Item Type that this item group falls under.");
+          const msg = "Please select an Item Type that this item group falls under.";
+          setModalError(msg);
+          toast.error(msg);
           setSavingModal(false);
           return;
         }
 
         const payload = {
-          group_code: formData.code.trim(),
-          group_name: formData.name.trim(),
+          group_code: trimmedCode,
+          group_name: trimmedName,
           item_type_id: Number(formData.item_type_id),
           is_active: formData.active === "Y" ? 1 : 0,
         };
@@ -310,7 +356,9 @@ const DEFAULT_PRESET_ITEM_TYPES = [
         await fetchGroups();
       } else if (modalType === "category") {
         if (!formData.item_group_id) {
-          toast.error("Please select an Item Group that this item category falls under.");
+          const msg = "Please select an Item Group that this item category falls under.";
+          setModalError(msg);
+          toast.error(msg);
           setSavingModal(false);
           return;
         }
@@ -377,7 +425,9 @@ const DEFAULT_PRESET_ITEM_TYPES = [
 
       setShowModal(false);
     } catch (err) {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to save item classification");
+      const msg = err?.response?.data?.message || err?.message || "Failed to save item classification";
+      setModalError(msg);
+      toast.error(msg);
     } finally {
       setSavingModal(false);
     }
@@ -1007,6 +1057,11 @@ const DEFAULT_PRESET_ITEM_TYPES = [
           </div>
         }
       >
+        {modalError && (
+          <div className="mb-3 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium">
+            {modalError}
+          </div>
+        )}
         <fieldset disabled={modalMode === "view"} className="space-y-4 border-0 m-0 p-0">
           <div>
             <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">

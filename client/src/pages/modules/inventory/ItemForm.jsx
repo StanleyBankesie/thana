@@ -287,6 +287,7 @@ export default function ItemForm({
   const [categories, setCategories] = useState([]);
   const [itemTypes, setItemTypes] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [existingItems, setExistingItems] = useState([]);
   const [lookupLoading, setLookupLoading] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -342,6 +343,14 @@ export default function ItemForm({
             })
             .catch(() => {});
         });
+      api
+        .get("/inventory/items?all=1")
+        .then((r) => {
+          if (!cancelled && Array.isArray(r.data?.items)) {
+            setExistingItems(r.data.items);
+          }
+        })
+        .catch(() => {});
       try {
         const res = await api.get("/inventory/item-setup-lookups");
         if (cancelled) return;
@@ -1026,13 +1035,69 @@ export default function ItemForm({
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isViewMode) return;
-    setSaving(true);
     setError("");
+
+    const trimmedCode = String(formData.item_code || "").trim();
+    const trimmedName = String(formData.item_name || "").trim();
+    const trimmedBarcode = String(formData.barcode || "").trim();
+
+    if (!trimmedName) {
+      const msg = "Item name is required.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const currentId = isNew ? null : Number(id);
+    const duplicateCode =
+      trimmedCode &&
+      existingItems.some(
+        (it) =>
+          (currentId === null || Number(it.id) !== currentId) &&
+          String(it.item_code || "").trim().toUpperCase() ===
+            trimmedCode.toUpperCase(),
+      );
+    if (duplicateCode) {
+      const msg = `Item code "${trimmedCode}" already exists. Please use a unique item code.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const duplicateName = existingItems.some(
+      (it) =>
+        (currentId === null || Number(it.id) !== currentId) &&
+        String(it.item_name || "").trim().toUpperCase() ===
+          trimmedName.toUpperCase(),
+    );
+    if (duplicateName) {
+      const msg = `Item name "${trimmedName}" already exists. Please use a unique item name.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const duplicateBarcode =
+      trimmedBarcode &&
+      existingItems.some(
+        (it) =>
+          (currentId === null || Number(it.id) !== currentId) &&
+          String(it.barcode || "").trim().toUpperCase() ===
+            trimmedBarcode.toUpperCase(),
+      );
+    if (duplicateBarcode) {
+      const msg = `Barcode "${trimmedBarcode}" already exists. Please use a unique barcode.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    setSaving(true);
 
     try {
       const payload = {
-        item_code: formData.item_code,
-        item_name: formData.item_name,
+        item_code: trimmedCode,
+        item_name: trimmedName,
         branch_id: formData.branch_id
           ? Number(formData.branch_id)
           : activeBranchId
@@ -1101,7 +1166,9 @@ export default function ItemForm({
         navigate(returnTo);
       }
     } catch (e2) {
-      setError(e2?.response?.data?.message || "Failed to save item");
+      const msg = e2?.response?.data?.message || "Failed to save item";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }

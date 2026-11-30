@@ -45,6 +45,7 @@ const ItemGroupForm = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedItem, setSelectedItem] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [modalError, setModalError] = useState("");
 
   const [formData, setFormData] = useState({
     code: "",
@@ -202,11 +203,15 @@ const ItemGroupForm = () => {
       setSelectedItem(item);
     }
     setShowModal(true);
+    setModalError("");
   };
 
   const handleSubmit = async () => {
+    setModalError("");
     if (!formData.name?.trim() || !formData.code?.trim()) {
-      toast.error("Please fill in all required fields (Code and Name)");
+      const msg = "Please fill in all required fields (Code and Name)";
+      setModalError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -221,6 +226,7 @@ const ItemGroupForm = () => {
         });
 
         if (isDuplicate) {
+          setModalError("An item group with this code or name already exists.");
           toast.error("An item group with this code or name already exists.");
           setLoading(false);
           return;
@@ -267,6 +273,7 @@ const ItemGroupForm = () => {
         });
 
         if (isDuplicate) {
+          setModalError("A category with this code or name already exists.");
           toast.error("A category with this code or name already exists.");
           setLoading(false);
           return;
@@ -312,6 +319,7 @@ const ItemGroupForm = () => {
         });
 
         if (isDuplicate) {
+          setModalError("A unit of measure with this code or name already exists.");
           toast.error("A unit of measure with this code or name already exists.");
           setLoading(false);
           return;
@@ -344,6 +352,7 @@ const ItemGroupForm = () => {
         });
 
         if (isDuplicate) {
+          setModalError("An item type with this code or name already exists.");
           toast.error("An item type with this code or name already exists.");
           setLoading(false);
           return;
@@ -370,9 +379,9 @@ const ItemGroupForm = () => {
       setShowModal(false);
       setSelectedItem(null);
     } catch (err) {
-      toast.error(
-        "Failed to save item: " + (err.response?.data?.message || err.message),
-      );
+      const errMsg = err.response?.data?.message || err.message;
+      setModalError(errMsg);
+      toast.error("Failed to save item: " + errMsg);
     } finally {
       setLoading(false);
     }
@@ -952,6 +961,11 @@ const ItemGroupForm = () => {
         }
       >
         <div className="space-y-4 text-sm">
+          {modalError && (
+            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium">
+              {modalError}
+            </div>
+          )}
           <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Code *

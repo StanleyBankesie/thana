@@ -3417,6 +3417,43 @@ router.post(
   },
 );
 
+function resolveTargetBranchId(rawBranch, scopeBranchId) {
+  const candidate = rawBranch !== undefined && rawBranch !== null && rawBranch !== "" ? rawBranch : scopeBranchId;
+  if (!candidate || candidate === "all") return null;
+  const n = Number(candidate);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+async function upsertSystemSetting({ companyId, branchId, key, value }) {
+  if (branchId) {
+    await query(
+      `INSERT INTO adm_system_settings (company_id, branch_id, setting_key, setting_value)
+       VALUES (:companyId, :branchId, :key, :value)
+       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP`,
+      { companyId: companyId ?? null, branchId, key, value },
+    );
+    return;
+  }
+  const existing = await query(
+    `SELECT id FROM adm_system_settings
+     WHERE company_id = :companyId AND branch_id IS NULL AND setting_key = :key
+     LIMIT 1`,
+    { companyId: companyId ?? null, key },
+  );
+  if (existing && existing.length > 0) {
+    await query(
+      `UPDATE adm_system_settings SET setting_value = :value, updated_at = CURRENT_TIMESTAMP WHERE id = :id`,
+      { id: existing[0].id, value },
+    );
+  } else {
+    await query(
+      `INSERT INTO adm_system_settings (company_id, branch_id, setting_key, setting_value)
+       VALUES (:companyId, NULL, :key, :value)`,
+      { companyId: companyId ?? null, key, value },
+    );
+  }
+}
+
 router.get(
   "/settings/pos-day-control",
   requireAuth,
@@ -3425,13 +3462,21 @@ router.get(
     try {
       await ensureSystemSettingsTable();
       const { companyId } = req.scope || {};
+      const targetBranchId = resolveTargetBranchId(
+        req.query?.branchId ?? req.query?.branch_id,
+        req.scope?.branchId,
+      );
       const rows = await query(
-        `SELECT setting_key, setting_value
+        `SELECT setting_key, setting_value, branch_id, company_id
          FROM adm_system_settings
          WHERE (company_id = :companyId OR company_id IS NULL)
+           AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
            AND setting_key IN ('POS_ENABLE_DAY_OPEN_CLOSE', 'POS_AUTO_FINANCE_SALES_ACCOUNT_ID', 'POS_DIRECT_PURCHASE_PAYMENT_ACCOUNT_ID')
-         ORDER BY company_id DESC`,
-        { companyId: companyId ?? null }
+         ORDER BY
+           CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END,
+           company_id DESC,
+           id DESC`,
+        { companyId: companyId ?? null, branchId: targetBranchId }
       );
       const map = {};
       for (const r of rows) {
@@ -3448,21 +3493,47 @@ router.get(
 
       const salesAccountId = map.POS_AUTO_FINANCE_SALES_ACCOUNT_ID || null;
 
-      const paymentModes = await query(
-        `SELECT pm.id, pm.name, pm.type, pm.account, pm.is_active,
-                a.code AS account_code, a.name AS account_name
-         FROM pos_payment_modes pm
-         LEFT JOIN fin_accounts a ON (a.id = pm.account OR a.code = pm.account) AND a.company_id = pm.company_id
-         WHERE pm.company_id = :companyId AND pm.is_active = 1`,
-        { companyId: companyId ?? null }
-      ).catch(() => []);
+      let paymentModes = [];
+      if (targetBranchId) {
+        paymentModes = await query(
+          `SELECT pm.id, pm.branch_id, pm.name, pm.type, pm.account, pm.is_active,
+                  a.code AS account_code, a.name AS account_name
+           FROM pos_payment_modes pm
+           LEFT JOIN fin_accounts a ON (a.id = pm.account OR a.code = pm.account) AND a.company_id = pm.company_id
+           WHERE pm.company_id = :companyId AND pm.branch_id = :branchId AND pm.is_active = 1
+           ORDER BY pm.id ASC`,
+          { companyId: companyId ?? null, branchId: targetBranchId }
+        ).catch(() => []);
+      }
+      if (!paymentModes.length) {
+        const allModes = await query(
+          `SELECT pm.id, pm.branch_id, pm.name, pm.type, pm.account, pm.is_active,
+                  a.code AS account_code, a.name AS account_name
+           FROM pos_payment_modes pm
+           LEFT JOIN fin_accounts a ON (a.id = pm.account OR a.code = pm.account) AND a.company_id = pm.company_id
+           WHERE pm.company_id = :companyId AND pm.is_active = 1
+           ORDER BY pm.branch_id ASC, pm.id ASC`,
+          { companyId: companyId ?? null }
+        ).catch(() => []);
+        const seenTypes = new Set();
+        for (const pm of allModes) {
+          const key = `${String(pm.type || "").toUpperCase()}::${String(pm.name || "").trim().toUpperCase()}`;
+          if (!seenTypes.has(key)) {
+            seenTypes.add(key);
+            paymentModes.push(pm);
+          }
+        }
+      }
 
       const taxSettings = await query(
         `SELECT ts.tax_account_id, a.code AS tax_account_code, a.name AS tax_account_name
          FROM pos_tax_settings ts
          LEFT JOIN fin_accounts a ON a.id = ts.tax_account_id AND a.company_id = ts.company_id
-         WHERE ts.company_id = :companyId LIMIT 1`,
-        { companyId: companyId ?? null }
+         WHERE ts.company_id = :companyId
+           AND (:branchId IS NULL OR ts.branch_id = :branchId OR ts.branch_id IS NULL OR ts.branch_id = 0)
+         ORDER BY CASE WHEN :branchId IS NOT NULL AND ts.branch_id = :branchId THEN 0 ELSE 1 END, ts.id ASC
+         LIMIT 1`,
+        { companyId: companyId ?? null, branchId: targetBranchId }
       ).catch(() => []);
 
       let salesAccountInfo = null;
@@ -3485,6 +3556,7 @@ router.get(
 
       res.json({
         data: {
+          branch_id: targetBranchId,
           enable_day_open_close: enableDayOpenClose,
           sales_account_id: salesAccountId ? String(salesAccountId) : (salesAccountInfo ? String(salesAccountInfo.id) : ""),
           sales_account: salesAccountInfo,
@@ -3508,40 +3580,89 @@ router.post(
       await ensureSystemSettingsTable();
       const { companyId } = req.scope || {};
       const body = req.body || {};
+      const targetBranchId = resolveTargetBranchId(
+        body.branch_id ?? body.branchId,
+        req.scope?.branchId,
+      );
       const enableVal = body.enable_day_open_close === false || body.enable_day_open_close === "0" ? "0" : "1";
       const salesAccId = body.sales_account_id ? String(body.sales_account_id) : "";
       const dpPaymentAccId = body.direct_purchase_payment_account_id !== undefined ? String(body.direct_purchase_payment_account_id || "") : null;
 
-      await query(
-        `INSERT INTO adm_system_settings (company_id, branch_id, setting_key, setting_value)
-         VALUES 
-           (:companyId, NULL, 'POS_ENABLE_DAY_OPEN_CLOSE', :enableVal),
-           (:companyId, NULL, 'POS_AUTO_FINANCE_SALES_ACCOUNT_ID', :salesAccId)
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP`,
-        {
-          companyId: companyId ?? null,
-          enableVal,
-          salesAccId,
-        }
-      );
+      await upsertSystemSetting({
+        companyId,
+        branchId: targetBranchId,
+        key: "POS_ENABLE_DAY_OPEN_CLOSE",
+        value: enableVal,
+      });
+      await upsertSystemSetting({
+        companyId,
+        branchId: targetBranchId,
+        key: "POS_AUTO_FINANCE_SALES_ACCOUNT_ID",
+        value: salesAccId,
+      });
       if (dpPaymentAccId !== null) {
-        await query(
-          `INSERT INTO adm_system_settings (company_id, branch_id, setting_key, setting_value)
-           VALUES (:companyId, NULL, 'POS_DIRECT_PURCHASE_PAYMENT_ACCOUNT_ID', :dpPaymentAccId)
-           ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP`,
-          {
-            companyId: companyId ?? null,
-            dpPaymentAccId,
-          }
-        );
+        await upsertSystemSetting({
+          companyId,
+          branchId: targetBranchId,
+          key: "POS_DIRECT_PURCHASE_PAYMENT_ACCOUNT_ID",
+          value: dpPaymentAccId,
+        });
       }
 
       if (body.payment_mode_accounts && typeof body.payment_mode_accounts === "object") {
         for (const [pmId, accId] of Object.entries(body.payment_mode_accounts)) {
-          await query(
-            `UPDATE pos_payment_modes SET account = :accId WHERE id = :pmId AND company_id = :companyId`,
-            { accId: accId ? String(accId) : null, pmId: Number(pmId), companyId: companyId ?? null }
-          ).catch(() => null);
+          const accVal = accId ? String(accId) : null;
+          const numericPmId = Number(pmId);
+          if (!Number.isFinite(numericPmId) || numericPmId <= 0) continue;
+
+          if (!targetBranchId) {
+            await query(
+              `UPDATE pos_payment_modes SET account = :accVal WHERE id = :pmId AND company_id = :companyId`,
+              { accVal, pmId: numericPmId, companyId: companyId ?? null }
+            ).catch(() => null);
+            continue;
+          }
+
+          const pmRows = await query(
+            `SELECT id, branch_id, name, type, require_reference, is_active FROM pos_payment_modes WHERE id = :pmId AND company_id = :companyId LIMIT 1`,
+            { pmId: numericPmId, companyId: companyId ?? null }
+          ).catch(() => []);
+          const srcMode = pmRows?.[0];
+          if (!srcMode) continue;
+
+          if (Number(srcMode.branch_id) === targetBranchId) {
+            await query(
+              `UPDATE pos_payment_modes SET account = :accVal WHERE id = :pmId AND company_id = :companyId`,
+              { accVal, pmId: numericPmId, companyId: companyId ?? null }
+            ).catch(() => null);
+          } else {
+            const existingBranchMode = await query(
+              `SELECT id FROM pos_payment_modes
+               WHERE company_id = :companyId AND branch_id = :branchId AND type = :type AND UPPER(TRIM(name)) = UPPER(TRIM(:name))
+               LIMIT 1`,
+              { companyId: companyId ?? null, branchId: targetBranchId, type: srcMode.type, name: srcMode.name }
+            ).catch(() => []);
+            if (existingBranchMode?.length) {
+              await query(
+                `UPDATE pos_payment_modes SET account = :accVal WHERE id = :id AND company_id = :companyId`,
+                { accVal, id: existingBranchMode[0].id, companyId: companyId ?? null }
+              ).catch(() => null);
+            } else {
+              await query(
+                `INSERT INTO pos_payment_modes (company_id, branch_id, name, type, account, require_reference, is_active)
+                 VALUES (:companyId, :branchId, :name, :type, :accVal, :reqRef, :isActive)`,
+                {
+                  companyId: companyId ?? null,
+                  branchId: targetBranchId,
+                  name: srcMode.name,
+                  type: srcMode.type,
+                  accVal,
+                  reqRef: srcMode.require_reference ? 1 : 0,
+                  isActive: srcMode.is_active === 0 ? 0 : 1,
+                }
+              ).catch(() => null);
+            }
+          }
         }
       }
       res.json({ success: true, message: "Day Open & Close settings saved successfully" });
@@ -3558,11 +3679,15 @@ router.post(
   async (req, res, next) => {
     try {
       const { companyId, branchId } = req.scope || {};
+      const targetBranchId = resolveTargetBranchId(
+        req.body?.branch_id ?? req.body?.branchId,
+        branchId,
+      );
       const date = req.body?.date || new Date().toISOString().slice(0, 10);
       const outcome = await autoPostMidnightPosSalesToFinance({
         targetDate: date,
         specificCompanyId: companyId,
-        specificBranchId: branchId,
+        specificBranchId: targetBranchId,
         isManualTest: true,
       });
       res.json({ success: true, data: outcome });

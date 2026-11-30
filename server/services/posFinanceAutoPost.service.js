@@ -193,14 +193,19 @@ async function nextVoucherNoTx(conn, { companyId, voucherTypeId }) {
   return `${prefix}${String(nextSeq).padStart(4, "0")}`;
 }
 
-async function resolveDefaultSalesAccountId(conn, { companyId }) {
-  // 1. Check custom configured setting in adm_system_settings
+async function resolveDefaultSalesAccountId(conn, { companyId, branchId = null }) {
+  // 1. Check custom configured setting in adm_system_settings (branch-specific first, then company-wide)
   const [cfgRows] = await conn.execute(
     `SELECT setting_value FROM adm_system_settings
      WHERE (company_id = :companyId OR company_id IS NULL)
+       AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
        AND setting_key = 'POS_AUTO_FINANCE_SALES_ACCOUNT_ID'
-     ORDER BY company_id DESC LIMIT 1`,
-    { companyId }
+     ORDER BY
+       CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END,
+       company_id DESC,
+       id DESC
+     LIMIT 1`,
+    { companyId, branchId }
   ).catch(() => [[]]);
   const cfgVal = cfgRows?.[0]?.setting_value;
   if (cfgVal) {
@@ -273,33 +278,6 @@ export async function autoPostMidnightPosSalesToFinance({
       const companyId = Number(comp.id);
       results.checkedCompanies++;
 
-      // Check setting: POS_ENABLE_DAY_OPEN_CLOSE
-      // If setting is '1' (or not set), Day Open/Close is ACTIVE -> skip automatic posting
-      // If setting is '0', Day Open/Close is INACTIVE -> proceed with automatic posting
-      const [settingRows] = await query(
-        `SELECT setting_value FROM adm_system_settings
-         WHERE (company_id = :companyId OR company_id IS NULL)
-           AND setting_key = 'POS_ENABLE_DAY_OPEN_CLOSE'
-         ORDER BY company_id DESC LIMIT 1`,
-        { companyId }
-      ).catch(() => []);
-
-      const settingVal = Array.isArray(settingRows)
-        ? settingRows[0]?.setting_value
-        : settingRows?.setting_value;
-      const isDayControlEnabled = settingVal === undefined || settingVal === null || settingVal === "1" || settingVal === "true";
-
-      if (isDayControlEnabled && !isManualTest) {
-        results.skippedDayOpenActive++;
-        results.details.push({
-          companyId,
-          companyName: comp.name,
-          status: "SKIPPED_DAY_CONTROL_ACTIVE",
-          message: "Day Open & Day Close is active for this company. Manual closing and posting applies.",
-        });
-        continue;
-      }
-
       // Find branches for this company
       let branchSql = `SELECT id, name FROM adm_branches WHERE company_id = :companyId AND is_active = 1`;
       const branchParams = { companyId };
@@ -313,6 +291,34 @@ export async function autoPostMidnightPosSalesToFinance({
       for (const br of targetBranches) {
         const branchId = br.id ? Number(br.id) : null;
         const branchName = br.name || "Main";
+
+        // Check setting: POS_ENABLE_DAY_OPEN_CLOSE per branch (fallback to company-level)
+        const settingRows = await query(
+          `SELECT setting_value FROM adm_system_settings
+           WHERE (company_id = :companyId OR company_id IS NULL)
+             AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
+             AND setting_key = 'POS_ENABLE_DAY_OPEN_CLOSE'
+           ORDER BY
+             CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END,
+             company_id DESC,
+             id DESC
+           LIMIT 1`,
+          { companyId, branchId }
+        ).catch(() => []);
+        const settingVal = settingRows?.[0]?.setting_value;
+        const isDayControlEnabled = settingVal === undefined || settingVal === null || settingVal === "1" || settingVal === "true";
+
+        if (isDayControlEnabled && !isManualTest) {
+          results.skippedDayOpenActive++;
+          results.details.push({
+            companyId,
+            branchId,
+            branchName,
+            status: "SKIPPED_DAY_CONTROL_ACTIVE",
+            message: `Day Open & Day Close is active for ${branchName}. Manual closing and posting applies.`,
+          });
+          continue;
+        }
 
         const conn = await pool.getConnection();
         try {
@@ -442,11 +448,13 @@ export async function autoPostMidnightPosSalesToFinance({
 
           const voucherTypeId = await ensureSalesVoucherTypeIdTx(conn, { companyId });
 
-          // Payment mode accounts from pos_payment_modes
+          // Payment mode accounts from pos_payment_modes (branch-specific first)
           const [pModes] = await conn.execute(
             `SELECT id, name, type, account FROM pos_payment_modes
-             WHERE company_id = :companyId AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL)
-               AND is_active = 1`,
+             WHERE company_id = :companyId
+               AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
+               AND is_active = 1
+             ORDER BY CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END, id ASC`,
             { companyId, branchId }
           );
 
@@ -475,8 +483,8 @@ export async function autoPostMidnightPosSalesToFinance({
           const mobileAccId = await findModeAccount("MOBILE", "1000");
           const creditAccId = await findModeAccount("CREDIT", "1100");
 
-          // Sales Revenue Account
-          let salesAccId = await resolveDefaultSalesAccountId(conn, { companyId });
+          // Sales Revenue Account (branch-specific first)
+          let salesAccId = await resolveDefaultSalesAccountId(conn, { companyId, branchId });
           if (!salesAccId) {
             salesAccId = await ensureFinAccountExistsTx(conn, {
               companyId,
@@ -486,10 +494,11 @@ export async function autoPostMidnightPosSalesToFinance({
             });
           }
 
-          // Tax Output Account
+          // Tax Output Account (branch-specific first)
           const [taxSettingsRows] = await conn.execute(
             `SELECT tax_account_id FROM pos_tax_settings
-             WHERE company_id = :companyId AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL)
+             WHERE company_id = :companyId AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
+             ORDER BY CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END, id ASC
              LIMIT 1`,
             { companyId, branchId }
           ).catch(() => [[]]);

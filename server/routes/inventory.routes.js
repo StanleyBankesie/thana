@@ -13,6 +13,7 @@ import {
 } from "../middleware/auth.js";
 import { requirePermission, requireAnyPermission } from "../middleware/requirePermission.js";
 import { query, pool } from "../db/pool.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 import { httpError } from "../utils/httpError.js";
 import {
   getInactiveWorkflowBehavior,
@@ -312,6 +313,8 @@ export async function ensureItemsTable() {
   await query(`ALTER TABLE inv_items ADD COLUMN warehouse_id BIGINT UNSIGNED NULL`).catch(() => {});
   await query(`ALTER TABLE inv_items ADD COLUMN image_url VARCHAR(500) NULL`).catch(() => {});
   await query(`ALTER TABLE inv_items ADD KEY idx_item_branch (company_id, branch_id)`).catch(() => {});
+  await query(`ALTER TABLE inv_items ADD UNIQUE KEY uq_item_code (company_id, branch_id, item_code)`).catch(() => {});
+  await query(`ALTER TABLE inv_items ADD UNIQUE KEY uq_item_name (company_id, branch_id, item_name)`).catch(() => {});
   await query(`UPDATE inv_items SET item_group_id = group_id WHERE item_group_id IS NULL AND group_id IS NOT NULL`).catch(() => {});
   await query(`UPDATE inv_items SET uom = 'PCS' WHERE uom IS NULL OR uom = ''`).catch(() => {});
   await query(`UPDATE inv_items SET company_id = 1 WHERE company_id IS NULL OR company_id = 0`).catch(() => {});
@@ -467,9 +470,37 @@ export async function ensureItemGroupTables() {
   };
 
   await ensureBranchScopedUnique("inv_item_groups", "uq_group_code", "group_code");
+  await ensureBranchScopedUnique("inv_item_groups", "uq_group_name", "group_name");
   await ensureBranchScopedUnique("inv_item_categories", "uq_cat_code", "category_code");
+  await ensureBranchScopedUnique("inv_item_categories", "uq_cat_name", "category_name");
 
   verifiedTables.add("inv_item_groups");
+}
+
+async function assertUniqueInventoryRecord({
+  table,
+  companyId,
+  branchId,
+  shareItems,
+  excludeId = null,
+  checks = [],
+}) {
+  const scopeWhere = shareItems
+    ? "(company_id = :companyId OR company_id IS NULL OR company_id = 0)"
+    : "(company_id = :companyId OR company_id IS NULL OR company_id = 0) AND branch_id = :branchId";
+  const excludeWhere = excludeId ? "AND id <> :excludeId" : "";
+
+  for (const { column, value, code, label } of checks) {
+    const trimmed = value === null || value === undefined ? "" : String(value).trim();
+    if (!trimmed) continue;
+    const rows = await query(
+      `SELECT id FROM ${table} WHERE ${scopeWhere} ${excludeWhere} AND UPPER(TRIM(${column})) = UPPER(:val) LIMIT 1`,
+      { companyId, branchId, excludeId, val: trimmed },
+    );
+    if (rows && rows.length > 0) {
+      throw httpError(409, code, `${label} "${trimmed}" already exists`);
+    }
+  }
 }
 
 async function ensureStockBalanceDetailsInfrastructure() {
@@ -6010,6 +6041,18 @@ router.post(
         );
       }
 
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
+      await assertUniqueInventoryRecord({
+        table: "inv_item_groups",
+        companyId,
+        branchId,
+        shareItems,
+        checks: [
+          { column: "group_code", value: groupCode, code: "DUPLICATE_CODE", label: "Item group code" },
+          { column: "group_name", value: groupName, code: "DUPLICATE_NAME", label: "Item group name" },
+        ],
+      });
+
       const ins = await query(
         `INSERT INTO inv_item_groups (company_id, branch_id, group_code, group_name, item_type_id, parent_group_id, is_active) VALUES (:companyId, :branchId, :groupCode, :groupName, :itemTypeId, :parentGroupId, :isActive)`,
         { companyId, branchId, groupCode, groupName, itemTypeId, parentGroupId, isActive },
@@ -6074,12 +6117,25 @@ router.put(
       const branchIdsStr = req.scope?.branchIdsStr || '';
       const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        `SELECT id, branch_id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
         { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item group not found");
       }
+
+      const effectiveBranchId = Number(existing[0].branch_id) || Number(req.scope?.branchId) || 1;
+      await assertUniqueInventoryRecord({
+        table: "inv_item_groups",
+        companyId,
+        branchId: effectiveBranchId,
+        shareItems,
+        excludeId: id,
+        checks: [
+          { column: "group_code", value: groupCode, code: "DUPLICATE_CODE", label: "Item group code" },
+          { column: "group_name", value: groupName, code: "DUPLICATE_NAME", label: "Item group name" },
+        ],
+      });
 
       await query(
         `UPDATE inv_item_groups
@@ -6137,12 +6193,25 @@ router.delete(
       const branchIdsStr = req.scope?.branchIdsStr || '';
       const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        `SELECT id, branch_id FROM inv_item_groups WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
         { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item group not found");
       }
+
+      const effectiveBranchId = Number(existing[0].branch_id) || Number(req.scope?.branchId) || 1;
+      await assertUniqueInventoryRecord({
+        table: "inv_item_groups",
+        companyId,
+        branchId: effectiveBranchId,
+        shareItems,
+        excludeId: id,
+        checks: [
+          { column: "group_code", value: groupCode, code: "DUPLICATE_CODE", label: "Item group code" },
+          { column: "group_name", value: groupName, code: "DUPLICATE_NAME", label: "Item group name" },
+        ],
+      });
 
       await query(
         `DELETE FROM inv_item_groups WHERE id = :id`,
@@ -6281,6 +6350,18 @@ router.post(
         );
       }
 
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
+      await assertUniqueInventoryRecord({
+        table: "inv_item_categories",
+        companyId,
+        branchId,
+        shareItems,
+        checks: [
+          { column: "category_code", value: categoryCode, code: "DUPLICATE_CODE", label: "Item category code" },
+          { column: "category_name", value: categoryName, code: "DUPLICATE_NAME", label: "Item category name" },
+        ],
+      });
+
       const ins = await query(
         `INSERT INTO inv_item_categories (company_id, branch_id, category_code, category_name, item_group_id, parent_category_id, is_active) VALUES (:companyId, :branchId, :categoryCode, :categoryName, :itemGroupId, :parentCategoryId, :isActive)`,
         {
@@ -6353,12 +6434,25 @@ router.put(
       const branchIdsStr = req.scope?.branchIdsStr || '';
       const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        `SELECT id, branch_id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
         { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item category not found");
       }
+
+      const effectiveBranchId = Number(existing[0].branch_id) || Number(req.scope?.branchId) || 1;
+      await assertUniqueInventoryRecord({
+        table: "inv_item_categories",
+        companyId,
+        branchId: effectiveBranchId,
+        shareItems,
+        excludeId: id,
+        checks: [
+          { column: "category_code", value: categoryCode, code: "DUPLICATE_CODE", label: "Item category code" },
+          { column: "category_name", value: categoryName, code: "DUPLICATE_NAME", label: "Item category name" },
+        ],
+      });
 
       await query(
         `UPDATE inv_item_categories
@@ -6416,12 +6510,25 @@ router.delete(
       const branchIdsStr = req.scope?.branchIdsStr || '';
       const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
       const existing = await query(
-        `SELECT id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
+        `SELECT id, branch_id FROM inv_item_categories WHERE id = :id AND (company_id = :companyId OR company_id IS NULL OR company_id = 0) ${!shareItems && branchIdsStr ? "AND FIND_IN_SET(branch_id, :branchIdsStr)" : ""}`,
         { id, companyId, branchIdsStr },
       );
       if (!existing || !existing.length) {
         throw httpError(404, "NOT_FOUND", "Item category not found");
       }
+
+      const effectiveBranchId = Number(existing[0].branch_id) || Number(req.scope?.branchId) || 1;
+      await assertUniqueInventoryRecord({
+        table: "inv_item_categories",
+        companyId,
+        branchId: effectiveBranchId,
+        shareItems,
+        excludeId: id,
+        checks: [
+          { column: "category_code", value: categoryCode, code: "DUPLICATE_CODE", label: "Item category code" },
+          { column: "category_name", value: categoryName, code: "DUPLICATE_NAME", label: "Item category name" },
+        ],
+      });
 
       await query(
         `DELETE FROM inv_item_categories WHERE id = :id`,
@@ -11095,6 +11202,19 @@ router.post(
         );
       }
 
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
+      await assertUniqueInventoryRecord({
+        table: "inv_items",
+        companyId,
+        branchId,
+        shareItems,
+        checks: [
+          { column: "item_code", value: itemCode, code: "DUPLICATE_ITEM_CODE", label: "Item code" },
+          { column: "item_name", value: itemName, code: "DUPLICATE_ITEM_NAME", label: "Item name" },
+          ...(barcode ? [{ column: "barcode", value: barcode, code: "DUPLICATE_BARCODE", label: "Barcode" }] : []),
+        ],
+      });
+
       const resultRaw = await query(
         `
         INSERT INTO inv_items
@@ -11220,23 +11340,29 @@ router.post(
         /duplicate entry/i.test(e?.message || "")
       ) {
         if (/uq_item_code/i.test(e?.message || "")) {
-          throw httpError(
-            409,
-            "DUPLICATE_ITEM_CODE",
-            "An item with this code already exists",
+          return next(
+            httpError(
+              409,
+              "DUPLICATE_ITEM_CODE",
+              "An item with this code already exists",
+            ),
           );
         }
         if (/uq_item_name/i.test(e?.message || "")) {
-          throw httpError(
-            409,
-            "DUPLICATE_ITEM_NAME",
-            "An item with this name already exists",
+          return next(
+            httpError(
+              409,
+              "DUPLICATE_ITEM_NAME",
+              "An item with this name already exists",
+            ),
           );
         }
-        throw httpError(
-          409,
-          "DUPLICATE_ENTRY",
-          "An item with this code or name already exists",
+        return next(
+          httpError(
+            409,
+            "DUPLICATE_ENTRY",
+            "An item with this code or name already exists",
+          ),
         );
       }
       next(e);
@@ -11371,6 +11497,28 @@ router.put(
         );
       }
 
+      const existingItem = await query(
+        `SELECT id, branch_id FROM inv_items WHERE id = :id AND company_id = :companyId LIMIT 1`,
+        { id, companyId },
+      );
+      if (!existingItem || !existingItem.length) {
+        throw httpError(404, "NOT_FOUND", "Item not found");
+      }
+      const effectiveBranchId = branchId || Number(existingItem[0].branch_id) || Number(req.scope?.branchId) || 1;
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
+      await assertUniqueInventoryRecord({
+        table: "inv_items",
+        companyId,
+        branchId: effectiveBranchId,
+        shareItems,
+        excludeId: id,
+        checks: [
+          { column: "item_code", value: itemCode, code: "DUPLICATE_ITEM_CODE", label: "Item code" },
+          { column: "item_name", value: itemName, code: "DUPLICATE_ITEM_NAME", label: "Item name" },
+          ...(barcode ? [{ column: "barcode", value: barcode, code: "DUPLICATE_BARCODE", label: "Barcode" }] : []),
+        ],
+      });
+
       const updRaw = await query(
         `
         UPDATE inv_items
@@ -11449,23 +11597,29 @@ router.put(
         /duplicate entry/i.test(e?.message || "")
       ) {
         if (/uq_item_code/i.test(e?.message || "")) {
-          throw httpError(
-            409,
-            "DUPLICATE_ITEM_CODE",
-            "An item with this code already exists",
+          return next(
+            httpError(
+              409,
+              "DUPLICATE_ITEM_CODE",
+              "An item with this code already exists",
+            ),
           );
         }
         if (/uq_item_name/i.test(e?.message || "")) {
-          throw httpError(
-            409,
-            "DUPLICATE_ITEM_NAME",
-            "An item with this name already exists",
+          return next(
+            httpError(
+              409,
+              "DUPLICATE_ITEM_NAME",
+              "An item with this name already exists",
+            ),
           );
         }
-        throw httpError(
-          409,
-          "DUPLICATE_ENTRY",
-          "An item with this code or name already exists",
+        return next(
+          httpError(
+            409,
+            "DUPLICATE_ENTRY",
+            "An item with this code or name already exists",
+          ),
         );
       }
       next(e);
@@ -12657,36 +12811,39 @@ router.get(
   requireBranchScope,
   async (req, res, next) => {
     try {
-      const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
+      const { companyId } = req.scope || {};
+      const bf = buildBranchFilter(req.scope, "", req.user);
+      const bfSb = buildBranchFilter(req.scope, "sb", req.user);
+      const p = { companyId, ...bf.params };
       const [items] = await query(
         "SELECT COUNT(*) as count FROM inv_items WHERE company_id = :companyId AND is_active = 1",
         { companyId },
       ).catch(() => [{ count: 0 }]);
       const [stock] = await query(
-        "SELECT COUNT(DISTINCT item_id) as items_count, COALESCE(SUM(qty), 0) as total_qty FROM inv_stock_balances WHERE company_id = :companyId AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))",
-        { companyId, branchIdsStr },
+        `SELECT COUNT(DISTINCT item_id) as items_count, COALESCE(SUM(qty), 0) as total_qty FROM inv_stock_balances WHERE company_id = :companyId AND ${bf.clause}`,
+        p,
       ).catch(() => [{ items_count: 0, total_qty: 0 }]);
       const [locations] = await query(
-        "SELECT COUNT(DISTINCT branch_id) as locations_count FROM inv_stock_balances WHERE company_id = :companyId AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))",
-        { companyId, branchIdsStr },
+        `SELECT COUNT(DISTINCT branch_id) as locations_count FROM inv_stock_balances WHERE company_id = :companyId AND ${bf.clause}`,
+        p,
       ).catch(() => [{ locations_count: 0 }]);
       const [reqs] = await query(
-        "SELECT COUNT(*) as count FROM inv_material_requisitions WHERE company_id = :companyId AND branch_id = :branchId AND status IN ('PENDING','SUBMITTED','PENDING_APPROVAL')",
-        { companyId, branchId },
+        `SELECT COUNT(*) as count FROM inv_material_requisitions WHERE company_id = :companyId AND ${bf.clause} AND status IN ('PENDING','SUBMITTED','PENDING_APPROVAL')`,
+        p,
       ).catch(() => [{ count: 0 }]);
       const [transfers] = await query(
-        "SELECT COUNT(*) as count FROM inv_stock_transfers WHERE company_id = :companyId AND branch_id = :branchId AND status NOT IN ('RECEIVED','COMPLETED','CANCELLED')",
-        { companyId, branchId },
+        `SELECT COUNT(*) as count FROM inv_stock_transfers WHERE company_id = :companyId AND ${bf.clause} AND status NOT IN ('RECEIVED','COMPLETED','CANCELLED')`,
+        p,
       ).catch(() => [{ count: 0 }]);
       const [lowStock] = await query(
         `SELECT COUNT(*) as count FROM inv_items i
        WHERE i.company_id = :companyId AND i.is_active = 1 AND i.reorder_level > 0
-       AND i.reorder_level > (SELECT COALESCE(SUM(sb.qty), 0) FROM inv_stock_balances sb WHERE sb.item_id = i.id AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr)))`,
-        { companyId, branchIdsStr },
+       AND i.reorder_level > (SELECT COALESCE(SUM(sb.qty), 0) FROM inv_stock_balances sb WHERE sb.item_id = i.id AND ${bfSb.clause})`,
+        p,
       ).catch(() => [{ count: 0 }]);
       const [adjustments] = await query(
-        "SELECT COUNT(*) as count FROM inv_stock_adjustments WHERE company_id = :companyId AND branch_id = :branchId AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)",
-        { companyId, branchId },
+        `SELECT COUNT(*) as count FROM inv_stock_adjustments WHERE company_id = :companyId AND ${bf.clause} AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)`,
+        p,
       ).catch(() => [{ count: 0 }]);
       res.json({
         success: true,
@@ -12720,7 +12877,11 @@ router.get(
   requireBranchScope,
   async (req, res, next) => {
     try {
-      const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
+      const { companyId } = req.scope || {};
+      const bf = buildBranchFilter(req.scope, "", req.user);
+      const bfSb = buildBranchFilter(req.scope, "sb", req.user);
+      const bfG = buildBranchFilter(req.scope, "g", req.user);
+      const bfB = buildBranchFilter(req.scope, "b", req.user);
       const topLimit = Math.max(1, Math.min(50, Number(req.query.top || 10)));
       const now = new Date();
       const qFrom = req.query.from ? String(req.query.from) : null;
@@ -12731,7 +12892,7 @@ router.get(
 
       const p = {
         companyId,
-        branchIdsStr: String(branchIdsStr || ""),
+        ...bf.params,
         toDate,
         ytdStart,
         mtdStart,
@@ -12744,7 +12905,7 @@ router.get(
          FROM inv_stock_balances sb
          JOIN inv_items i ON i.id = sb.item_id AND i.company_id = :companyId
          WHERE sb.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr))
+           AND ${bfSb.clause}
            AND sb.qty > 0`,
         p,
       ).catch(() => [{ total_val: 0, total_qty: 0 }]);
@@ -12763,7 +12924,7 @@ router.get(
          JOIN inv_goods_receipt_note_details d ON d.grn_id = g.id
          LEFT JOIN inv_items i ON i.id = d.item_id
          WHERE g.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(g.branch_id, :branchIdsStr))
+           AND ${bfG.clause}
            AND UPPER(g.status) NOT IN ('CANCELLED', 'VOID')`,
         p,
       ).catch(() => [{ ytd_grn: 0, mtd_grn: 0 }]);
@@ -12779,7 +12940,7 @@ router.get(
              COALESCE(SUM(CASE WHEN b.bill_date >= :mtdStart AND b.bill_date <= :toDate THEN b.net_amount ELSE 0 END), 0) AS mtd_bills
            FROM pur_bills b
            WHERE b.company_id = :companyId
-             AND (:branchIdsStr = '' OR FIND_IN_SET(b.branch_id, :branchIdsStr))
+             AND ${bfB.clause}
              AND UPPER(b.status) NOT IN ('CANCELLED', 'VOID')`,
           p,
         ).catch(() => [{ ytd_bills: 0, mtd_bills: 0 }]);
@@ -12797,7 +12958,7 @@ router.get(
            SELECT item_id, SUM(qty) AS total_qty
            FROM inv_stock_balances
            WHERE company_id = :companyId
-             AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+             AND ${bf.clause}
            GROUP BY item_id
          ) sb ON sb.item_id = i.id
          WHERE i.company_id = :companyId
@@ -12815,7 +12976,7 @@ router.get(
            SELECT item_id, SUM(qty) AS total_qty
            FROM inv_stock_balances
            WHERE company_id = :companyId
-             AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+             AND ${bf.clause}
            GROUP BY item_id
          ) sb ON sb.item_id = i.id
          WHERE i.company_id = :companyId
@@ -12833,7 +12994,7 @@ router.get(
          FROM inv_stock_balances sb
          JOIN inv_items i ON i.id = sb.item_id AND i.company_id = :companyId
          WHERE sb.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr))
+           AND ${bfSb.clause}
            AND sb.qty > 0
          GROUP BY i.id, i.item_name
          ORDER BY value DESC
@@ -12850,7 +13011,7 @@ router.get(
          JOIN inv_items i ON i.id = sb.item_id AND i.company_id = :companyId
          LEFT JOIN inv_item_groups g ON g.id = i.item_group_id
          WHERE sb.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr))
+           AND ${bfSb.clause}
            AND sb.qty > 0
          GROUP BY g.id, g.group_name
          ORDER BY value DESC
@@ -12867,7 +13028,7 @@ router.get(
          JOIN inv_items i ON i.id = sb.item_id AND i.company_id = :companyId
          LEFT JOIN inv_warehouses w ON w.id = sb.warehouse_id
          WHERE sb.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr))
+           AND ${bfSb.clause}
            AND sb.qty > 0
          GROUP BY w.id, w.warehouse_name
          ORDER BY value DESC`,
@@ -12883,7 +13044,7 @@ router.get(
          JOIN inv_items i ON i.id = sb.item_id AND i.company_id = :companyId
          LEFT JOIN inv_item_types it ON (it.company_id = i.company_id AND it.type_code = i.item_type)
          WHERE sb.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr))
+           AND ${bfSb.clause}
            AND sb.qty > 0
          GROUP BY i.item_type, it.type_name
          ORDER BY value DESC`,
@@ -12899,7 +13060,7 @@ router.get(
          JOIN inv_items i ON i.id = sb.item_id AND i.company_id = :companyId
          LEFT JOIN inv_item_groups g ON g.id = i.item_group_id
          WHERE sb.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr))
+           AND ${bfSb.clause}
            AND sb.qty > 0
          GROUP BY g.id, g.group_name
          ORDER BY value DESC`,

@@ -1,6 +1,7 @@
 import express from "express";
 import { requireAuth, requireCompanyScope, requireBranchScope } from "../middleware/auth.js";
 import { query } from "../db/pool.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 
 const router = express.Router();
 
@@ -20,15 +21,9 @@ router.get(
       // It's safer to exclude terminal statuses than to whitelist all intermediate ones.
       const excludedStatuses = "'APPROVED', 'POSTED', 'CANCELLED', 'CONFIRMED'";
 
-      let branchClause = "";
-      const queryParams = { companyId };
-      if (branchId && branchId !== "all") {
-        branchClause = " AND branch_id = :branchId";
-        queryParams.branchId = branchId;
-      } else if (branchIdsStr && String(branchIdsStr).trim() !== "") {
-        branchClause = " AND FIND_IN_SET(branch_id, :branchIdsStr)";
-        queryParams.branchIdsStr = String(branchIdsStr);
-      }
+      const bf = buildBranchFilter(req.scope, "", req.user);
+      const branchClause = ` AND ${bf.clause}`;
+      const queryParams = { companyId, ...bf.params };
 
       const queries = [
         `SELECT 'Sales Quotation' as type, 'Sales' as module, quotation_no as doc_no, quotation_date as doc_date, status, id, company_id FROM sal_quotations WHERE company_id = :companyId${branchClause} AND UPPER(status) NOT IN (${excludedStatuses}) AND IFNULL(status, '') != ''`,

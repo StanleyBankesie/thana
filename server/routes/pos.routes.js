@@ -2942,10 +2942,14 @@ router.post(
         const [settingsRows] = await conn.execute(
           `SELECT setting_value FROM adm_system_settings
            WHERE (company_id = :companyId OR company_id IS NULL)
+             AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
              AND setting_key = 'POS_ENABLE_DAY_OPEN_CLOSE'
-           ORDER BY company_id DESC
+           ORDER BY
+             CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END,
+             company_id DESC,
+             id DESC
            LIMIT 1`,
-          { companyId: companyId ?? null },
+          { companyId: companyId ?? null, branchId: branchId ?? null },
         ).catch(() => [[]]);
 
         const settingVal = Array.isArray(settingsRows)
@@ -3357,10 +3361,14 @@ router.get(
       const settingsRows = await query(
         `SELECT setting_value FROM adm_system_settings
          WHERE (company_id = :companyId OR company_id IS NULL)
+           AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
            AND setting_key = 'POS_ENABLE_DAY_OPEN_CLOSE'
-         ORDER BY company_id DESC
+         ORDER BY
+           CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END,
+           company_id DESC,
+           id DESC
          LIMIT 1`,
-        { companyId: companyId ?? null },
+        { companyId: companyId ?? null, branchId: branchId ?? null },
       ).catch(() => []);
 
       const settingVal = Array.isArray(settingsRows)

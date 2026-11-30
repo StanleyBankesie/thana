@@ -17,6 +17,7 @@ import {
   runMultidimensionalAnalysis,
   generateAutomatedInsights
 } from "../services/bi/analytics.engine.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 
 // Utility function to execute a query safely with fallback
 async function safeQuery(sql, params, fallbackRows = []) {
@@ -581,7 +582,9 @@ export const executeMultidimensionalAnalysis = async (req, res, next) => {
       measure,
       dimension,
       comparison,
-      filters: { ...filters, branchId: filters.branchId || branchId }
+      filters: { ...filters, branchId: filters.branchId || branchId },
+      scope: req.scope,
+      user: req.user,
     });
 
     res.json({ success: true, data: analysis });
@@ -595,7 +598,7 @@ export const executeMultidimensionalAnalysis = async (req, res, next) => {
 export const getAutomatedBusinessInsights = async (req, res, next) => {
   try {
     const { companyId, branchId } = req.scope || {};
-    const insights = await generateAutomatedInsights(companyId, branchId);
+    const insights = await generateAutomatedInsights(companyId, branchId, req.scope, req.user);
     res.json({ success: true, data: { count: insights.length, items: insights, generatedAt: new Date().toISOString() } });
   } catch (err) { next(err); }
 };
@@ -772,19 +775,16 @@ const HOME_OVERVIEW_TTL_MS = 60 * 1000;
 
 export const getHomeOverview = async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
-    const cacheKey = `${companyId || 'all'}:${branchId ?? 'all'}:${branchIdsStr || ''}`;
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const cacheKey = `${companyId || 'all'}:${bf.isBranchBased ? (bf.params.branchIdsStr || bf.params.branchId) : 'non-branch'}`;
     const cached = homeOverviewCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < HOME_OVERVIEW_TTL_MS) {
       return res.json(cached.data);
     }
 
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || '') };
-    const whereBranch = (branchId !== null && branchId !== undefined && String(branchId).trim() !== '')
-      ? "branch_id = :branchId"
-      : (branchIdsStr && String(branchIdsStr).trim() !== '')
-      ? "FIND_IN_SET(branch_id, :branchIdsStr)"
-      : "1=1";
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
     
     const [
       [todaySalesData],
@@ -994,12 +994,15 @@ export const getHomeOverview = async (req, res, next) => {
 
 export const getDashboards = async (req, res, next) => {
   try {
-    const { companyId, branchIdsStr = '' } = req.scope || {};
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
     const [salesStats, purchaseStats, inventoryStats, hrStats] = await Promise.all([
-      safeQuery(`SELECT COUNT(*) as count, COALESCE(SUM(total_amount), 0) as total FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr)) AND invoice_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)`, { companyId, branchIdsStr }, [{ count: 0, total: 0 }]),
-      safeQuery(`SELECT COUNT(*) as count, COALESCE(SUM(total_amount), 0) as total FROM pur_purchase_orders WHERE (company_id = :companyId OR company_id IS NULL) AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr)) AND po_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)`, { companyId, branchIdsStr }, [{ count: 0, total: 0 }]),
-      safeQuery(`SELECT COUNT(*) as item_count, COALESCE(SUM(qty), 0) as total_qty FROM inv_stock_balances WHERE (company_id = :companyId OR company_id IS NULL) AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))`, { companyId, branchIdsStr }, [{ item_count: 0, total_qty: 0 }]),
-      safeQuery(`SELECT COUNT(*) as employee_count FROM hr_employees WHERE (company_id = :companyId OR company_id IS NULL) AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr)) AND status = 'ACTIVE'`, { companyId, branchIdsStr }, [{ employee_count: 0 }]),
+      safeQuery(`SELECT COUNT(*) as count, COALESCE(SUM(total_amount), 0) as total FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND invoice_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)`, p, [{ count: 0, total: 0 }]),
+      safeQuery(`SELECT COUNT(*) as count, COALESCE(SUM(total_amount), 0) as total FROM pur_purchase_orders WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND po_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)`, p, [{ count: 0, total: 0 }]),
+      safeQuery(`SELECT COUNT(*) as item_count, COALESCE(SUM(qty), 0) as total_qty FROM inv_stock_balances WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch}`, p, [{ item_count: 0, total_qty: 0 }]),
+      safeQuery(`SELECT COUNT(*) as employee_count FROM hr_employees WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status = 'ACTIVE'`, p, [{ employee_count: 0 }]),
     ]);
     res.json({
       summary: {
@@ -1014,13 +1017,14 @@ export const getDashboards = async (req, res, next) => {
 
 export const getSalesReport = async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
     const data = await safeQuery(
       `SELECT DATE(invoice_date) as date, COUNT(*) as count, SUM(total_amount) as total 
        FROM sal_invoices 
-       WHERE company_id = :companyId AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr)) 
+       WHERE company_id = :companyId AND ${bf.clause} 
        GROUP BY DATE(invoice_date) ORDER BY date DESC LIMIT 30`,
-      { companyId, branchId, branchIdsStr },
+      { companyId, ...bf.params },
       [],
     );
     res.json({ items: data });
@@ -1029,13 +1033,14 @@ export const getSalesReport = async (req, res, next) => {
 
 export const getPurchaseReport = async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
     const data = await safeQuery(
       `SELECT DATE(po_date) as date, COUNT(*) as count, SUM(total_amount) as total 
        FROM pur_orders 
-       WHERE company_id = :companyId AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr)) 
+       WHERE company_id = :companyId AND ${bf.clause} 
        GROUP BY DATE(po_date) ORDER BY date DESC LIMIT 30`,
-      { companyId, branchId, branchIdsStr },
+      { companyId, ...bf.params },
       [],
     );
     res.json({ items: data });
@@ -1044,14 +1049,15 @@ export const getPurchaseReport = async (req, res, next) => {
 
 export const getInventoryReport = async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "sb", req.user);
     const data = await safeQuery(
       `SELECT i.item_code, i.item_name, sb.qty, i.reorder_level, i.max_stock_level 
        FROM inv_stock_balances sb
        JOIN inv_items i ON sb.item_id = i.id
-       WHERE sb.company_id = :companyId AND (:branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr))
+       WHERE sb.company_id = :companyId AND ${bf.clause}
        ORDER BY sb.qty ASC LIMIT 50`,
-      { companyId, branchId, branchIdsStr },
+      { companyId, ...bf.params },
       [],
     );
     res.json({ items: data });
@@ -1061,7 +1067,9 @@ export const getInventoryReport = async (req, res, next) => {
 export const getModuleAnalytics = async (req, res, next) => {
   try {
     const { companyId } = req.scope || {};
-    const p = { companyId };
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const whereBranch = bf.clause;
+    const p = { companyId, ...bf.params };
     const [
       sales,
       pos,
@@ -1079,21 +1087,21 @@ export const getModuleAnalytics = async (req, res, next) => {
       trans,
       users
     ] = await Promise.all([
-      safeQuery(`SELECT COALESCE(SUM(total_amount), 0) as v FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND status NOT IN ('CANCELLED','DRAFT')`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COALESCE(SUM(net_amount), 0) as v, COUNT(*) as c FROM pos_sales WHERE (company_id = :companyId OR company_id IS NULL) AND status != 'VOID'`, p, [{ v: 0, c: 0 }]),
-      safeQuery(`SELECT COALESCE(SUM(net_amount), 0) as v, COUNT(*) as c FROM pos_sales WHERE (company_id = :companyId OR company_id IS NULL) AND DATE(sale_datetime) = CURDATE() AND status != 'VOID'`, p, [{ v: 0, c: 0 }]),
-      safeQuery(`SELECT COALESCE(SUM(total_amount), 0) as v, COUNT(*) as c FROM pur_purchase_orders WHERE (company_id = :companyId OR company_id IS NULL) AND status NOT IN ('CANCELLED','DRAFT')`, p, [{ v: 0, c: 0 }]),
+      safeQuery(`SELECT COALESCE(SUM(total_amount), 0) as v FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status NOT IN ('CANCELLED','DRAFT')`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COALESCE(SUM(net_amount), 0) as v, COUNT(*) as c FROM pos_sales WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status != 'VOID'`, p, [{ v: 0, c: 0 }]),
+      safeQuery(`SELECT COALESCE(SUM(net_amount), 0) as v, COUNT(*) as c FROM pos_sales WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND DATE(sale_datetime) = CURDATE() AND status != 'VOID'`, p, [{ v: 0, c: 0 }]),
+      safeQuery(`SELECT COALESCE(SUM(total_amount), 0) as v, COUNT(*) as c FROM pur_purchase_orders WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status NOT IN ('CANCELLED','DRAFT')`, p, [{ v: 0, c: 0 }]),
       safeQuery(`SELECT COUNT(*) as v FROM inv_items WHERE (company_id = :companyId OR company_id IS NULL) AND is_active = 1`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM hr_employees WHERE (company_id = :companyId OR company_id IS NULL) AND status = 'ACTIVE'`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM sal_customers WHERE (company_id = :companyId OR company_id IS NULL) AND is_active = 1`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM sal_quotations WHERE (company_id = :companyId OR company_id IS NULL) AND status IN ('OPEN','SENT','PENDING')`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM hr_employees WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status = 'ACTIVE'`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM sal_customers WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND is_active = 1`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM sal_quotations WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status IN ('OPEN','SENT','PENDING')`, p, [{ v: 0 }]),
       safeQuery(`SELECT COUNT(*) as v FROM inv_items WHERE (company_id = :companyId OR company_id IS NULL) AND is_active = 1 AND reorder_level > 0`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM inv_warehouses WHERE (company_id = :companyId OR company_id IS NULL) AND is_active = 1`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM maint_work_orders WHERE (company_id = :companyId OR company_id IS NULL) AND status NOT IN ('COMPLETED','CANCELLED')`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM prod_production_orders WHERE (company_id = :companyId OR company_id IS NULL) AND status NOT IN ('COMPLETED','CANCELLED')`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM pm_projects WHERE (company_id = :companyId OR company_id IS NULL) AND status = 'ACTIVE'`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM inv_warehouses WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND is_active = 1`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM maint_work_orders WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status NOT IN ('COMPLETED','CANCELLED')`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM prod_production_orders WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status NOT IN ('COMPLETED','CANCELLED')`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM pm_projects WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status = 'ACTIVE'`, p, [{ v: 0 }]),
       safeQuery(`SELECT COUNT(*) as v FROM trans_vehicles WHERE (company_id = :companyId OR company_id IS NULL) AND status = 'ACTIVE'`, p, [{ v: 0 }]),
-      safeQuery(`SELECT COUNT(*) as v FROM adm_users WHERE (company_id = :companyId OR company_id IS NULL) AND is_active = 1`, p, [{ v: 0 }]),
+      safeQuery(`SELECT COUNT(*) as v FROM adm_users WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND is_active = 1`, p, [{ v: 0 }]),
     ]);
 
     const totalSalesRev = Number(sales[0]?.v || 0) + Number(pos[0]?.v || 0);

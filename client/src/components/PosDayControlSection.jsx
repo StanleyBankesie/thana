@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api/client.js";
 import { toast } from "react-toastify";
-import { CalendarCheck, Clock, CheckCircle2, AlertCircle, PlayCircle, ShieldAlert, ArrowRight } from "lucide-react";
+import { CalendarCheck, Clock, CheckCircle2, PlayCircle, ArrowRight, Building2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 export default function PosDayControlSection() {
+  const [branches, setBranches] = useState([]);
+  const [selectedBranchId, setSelectedBranchId] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [salesAccountId, setSalesAccountId] = useState("");
   const [salesAccount, setSalesAccount] = useState(null);
@@ -21,22 +23,13 @@ export default function PosDayControlSection() {
 
   useEffect(() => {
     let mounted = true;
-    async function loadData() {
+    async function loadLookups() {
       try {
-        setLoading(true);
-        const [ctrlRes, accRes] = await Promise.all([
-          api.get("/admin/settings/pos-day-control"),
+        const [accRes, brRes] = await Promise.all([
           api.get("/finance/accounts", { params: { active: 1, postable: 1 } }).catch(() => ({ data: { items: [] } })),
+          api.get("/admin/branches").catch(() => ({ data: { items: [] } })),
         ]);
-
         if (!mounted) return;
-        const d = ctrlRes?.data?.data || {};
-        setEnabled(d.enable_day_open_close !== false);
-        setSalesAccountId(d.sales_account_id ? String(d.sales_account_id) : "");
-        setSalesAccount(d.sales_account || null);
-        setPaymentModes(Array.isArray(d.payment_modes) ? d.payment_modes : []);
-        setTaxAccount(d.tax_account || null);
-        setDirectPurchasePaymentAccountId(d.direct_purchase_payment_account_id ? String(d.direct_purchase_payment_account_id) : "");
 
         const items = Array.isArray(accRes?.data?.items) ? accRes.data.items : [];
         setAllAccounts(items);
@@ -46,6 +39,40 @@ export default function PosDayControlSection() {
           return nat === "INCOME" || nat === "REVENUE" || code.startsWith("4");
         });
         setRevenueAccounts(rev.length > 0 ? rev : items);
+
+        const brList = Array.isArray(brRes?.data?.items) ? brRes.data.items : [];
+        setBranches(brList);
+      } catch (err) {
+        console.error("Failed to load POS day control lookups", err);
+      }
+    }
+    loadLookups();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    async function loadBranchSettings() {
+      try {
+        setLoading(true);
+        setTestResult(null);
+        const params = selectedBranchId ? { branchId: selectedBranchId } : {};
+        const ctrlRes = await api.get("/admin/settings/pos-day-control", { params });
+        if (!mounted) return;
+
+        const d = ctrlRes?.data?.data || {};
+        if (!selectedBranchId && d.branch_id) {
+          setSelectedBranchId(String(d.branch_id));
+        }
+        setEnabled(d.enable_day_open_close !== false);
+        setSalesAccountId(d.sales_account_id ? String(d.sales_account_id) : "");
+        setSalesAccount(d.sales_account || null);
+        setTaxAccount(d.tax_account || null);
+        setDirectPurchasePaymentAccountId(
+          d.direct_purchase_payment_account_id ? String(d.direct_purchase_payment_account_id) : ""
+        );
 
         const modes = Array.isArray(d.payment_modes) ? d.payment_modes : [];
         setPaymentModes(modes);
@@ -62,16 +89,17 @@ export default function PosDayControlSection() {
         if (mounted) setLoading(false);
       }
     }
-    loadData();
+    loadBranchSettings();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [selectedBranchId]);
 
   async function handleSave() {
     try {
       setSaving(true);
       await api.post("/admin/settings/pos-day-control", {
+        branch_id: selectedBranchId ? Number(selectedBranchId) : null,
         enable_day_open_close: enabled,
         sales_account_id: salesAccountId ? Number(salesAccountId) : null,
         direct_purchase_payment_account_id: directPurchasePaymentAccountId ? Number(directPurchasePaymentAccountId) : null,
@@ -83,7 +111,12 @@ export default function PosDayControlSection() {
           new CustomEvent("pos-day-control-changed", { detail: { enabled } })
         );
       } catch {}
-      toast.success("Day Open & Close settings saved successfully!");
+      const branchLabel = branches.find((b) => String(b.id) === String(selectedBranchId))?.name;
+      toast.success(
+        branchLabel
+          ? `Day Open & Close settings saved for ${branchLabel}!`
+          : "Day Open & Close settings saved successfully!"
+      );
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to save settings");
     } finally {
@@ -95,7 +128,9 @@ export default function PosDayControlSection() {
     try {
       setTesting(true);
       setTestResult(null);
-      const res = await api.post("/admin/settings/pos-day-control/test-auto-post");
+      const res = await api.post("/admin/settings/pos-day-control/test-auto-post", {
+        branch_id: selectedBranchId ? Number(selectedBranchId) : null,
+      });
       setTestResult(res?.data?.data || null);
       toast.info("Auto-post test completed. Check details below.");
     } catch (err) {
@@ -108,7 +143,7 @@ export default function PosDayControlSection() {
   return (
     <div className="card">
       <div className="card-body space-y-4">
-        <div className="flex items-start justify-between border-b pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-3">
           <div>
             <div className="text-lg font-semibold flex items-center gap-2">
               <CalendarCheck className="w-5 h-5 text-brand-600" />
@@ -118,9 +153,28 @@ export default function PosDayControlSection() {
               Control whether cashiers must perform Day Open & Day Close routines or bypass them with automated 11:59 PM finance posting.
             </div>
           </div>
-          <span className={`badge ${enabled ? "badge-success" : "badge-warning"}`}>
-            {enabled ? "Day Open/Close Required" : "Automated 11:59 PM Auto-Post"}
-          </span>
+          <div className="flex items-center gap-2.5">
+            {branches.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <Building2 className="w-4 h-4 text-slate-500" />
+                <select
+                  aria-label="Select Branch"
+                  className="input input-sm bg-white border-slate-300 text-xs font-medium min-w-[160px]"
+                  value={selectedBranchId}
+                  onChange={(e) => setSelectedBranchId(e.target.value)}
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={String(b.id)}>
+                      {b.name || b.branch_name || `Branch ${b.id}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <span className={`badge ${enabled ? "badge-success" : "badge-warning"}`}>
+              {enabled ? "Day Open/Close Required" : "Automated 11:59 PM Auto-Post"}
+            </span>
+          </div>
         </div>
 
         {loading ? (

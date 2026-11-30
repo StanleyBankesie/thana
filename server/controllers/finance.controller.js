@@ -11,6 +11,7 @@ import {
 } from "../utils/workflowResolution.js";
 import { cacheGet, cacheSet, cacheDel, cacheDelPattern } from "../utils/redis.js";
 import { ensureTaxTables, hasColumn as dbHasColumn } from "../utils/dbUtils.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 import * as XLSX from "xlsx";
 
 // Page ID mapping for tax code applicable pages
@@ -7586,7 +7587,10 @@ export const createVoucherType = async (req, res, next) => {
 
 export const getFinanceDashboardStats = async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
+    const { companyId } = req.scope || {};
+    const bfV = buildBranchFilter(req.scope, "v", req.user);
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bp = { companyId, ...bfV.params };
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
     let cashBalance = 0;
@@ -7597,11 +7601,11 @@ export const getFinanceDashboardStats = async (req, res, next) => {
       const [cashRow] = await query(
         `SELECT COALESCE(SUM(vl.debit - vl.credit), 0) as balance
          FROM fin_voucher_lines vl
-         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED'
+         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED' AND ${bfV.clause}
          JOIN fin_accounts a ON a.id = vl.account_id
          JOIN fin_account_groups g ON g.id = a.group_id
          WHERE g.code IN ('AST_CASH') AND a.name = 'Cash on Hand'`,
-        { companyId },
+        bp,
       );
       cashBalance = Number(cashRow?.balance || 0);
     } catch {}
@@ -7609,11 +7613,11 @@ export const getFinanceDashboardStats = async (req, res, next) => {
       const [bankRow] = await query(
         `SELECT COALESCE(SUM(vl.debit - vl.credit), 0) as balance
          FROM fin_voucher_lines vl
-         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED'
+         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED' AND ${bfV.clause}
          JOIN fin_accounts a ON a.id = vl.account_id
          JOIN fin_account_groups g ON g.id = a.group_id
          WHERE g.code IN ('AST_BANK')`,
-        { companyId },
+        bp,
       );
       bankBalance = Number(bankRow?.balance || 0);
     } catch {}
@@ -7621,11 +7625,11 @@ export const getFinanceDashboardStats = async (req, res, next) => {
       const [expRow] = await query(
         `SELECT COALESCE(SUM(vl.debit - vl.credit), 0) as total
          FROM fin_voucher_lines vl
-         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED'
+         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED' AND ${bfV.clause}
          JOIN fin_accounts a ON a.id = vl.account_id
          JOIN fin_account_groups g ON g.id = a.group_id
          WHERE g.nature = 'EXPENSE' AND v.voucher_date >= :monthStart`,
-        { companyId, monthStart },
+        { ...bp, monthStart },
       );
       monthlyExpenses = Number(expRow?.total || 0);
     } catch {}
@@ -7633,19 +7637,19 @@ export const getFinanceDashboardStats = async (req, res, next) => {
       const [incRow] = await query(
         `SELECT COALESCE(SUM(vl.credit - vl.debit), 0) as total
          FROM fin_voucher_lines vl
-         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED'
+         JOIN fin_vouchers v ON v.id = vl.voucher_id AND v.company_id = :companyId AND v.status = 'POSTED' AND ${bfV.clause}
          JOIN fin_accounts a ON a.id = vl.account_id
          JOIN fin_account_groups g ON g.id = a.group_id
          WHERE g.nature = 'INCOME' AND v.voucher_date >= :monthStart`,
-        { companyId, monthStart },
+        { ...bp, monthStart },
       );
       monthlyIncome = Number(incRow?.total || 0);
     } catch {}
     let pendingVouchers = 0;
     try {
       const [pv] = await query(
-        "SELECT COUNT(*) as count FROM fin_vouchers WHERE company_id = :companyId AND status != 'POSTED'",
-        { companyId },
+        `SELECT COUNT(*) as count FROM fin_vouchers WHERE company_id = :companyId AND ${bf.clause} AND status != 'POSTED'`,
+        bp,
       );
       pendingVouchers = Number(pv?.count || 0);
     } catch {}

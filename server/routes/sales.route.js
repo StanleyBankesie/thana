@@ -9,6 +9,7 @@ import {
   requireBranchScope,
 } from "../middleware/auth.js";
 import { checkModuleAccess } from "../middleware/access.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 import {
   requirePermission,
   requireAnyPermission,
@@ -2272,9 +2273,10 @@ router.get(
   requireBranchScope,
   async (req, res, next) => {
     try {
-      const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
-      const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-      const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+      const { companyId } = req.scope || {};
+      const bf = buildBranchFilter(req.scope, "", req.user);
+      const p = { companyId, ...bf.params };
+      const whereBranch = bf.clause;
 
       const [
         monthSalesData,
@@ -5516,7 +5518,10 @@ router.get(
   requireAnyPermission(["SAL.INVOICE.VIEW", "SAL.ORDER.VIEW"]),
   async (req, res, next) => {
     try {
-      const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
+      const { companyId } = req.scope || {};
+      const bfInv = buildBranchFilter(req.scope, "i", req.user);
+      const branchClauseInv = bfInv.clause;
+      const bp = bfInv.params;
       const topProductsLimit = Math.max(
         1,
         Math.min(50, Number(req.query.topProducts || req.query.top || 10)),
@@ -5557,9 +5562,9 @@ router.get(
          FROM sal_invoices i
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND i.invoice_date BETWEEN :from AND :to`,
-        { companyId, branchId, branchIdsStr, from: toDateStr(fromFy), to: toDateStr(today) },
+        { companyId, ...bp, from: toDateStr(fromFy), to: toDateStr(today) },
       ).catch(() => [])) || [{ v: 0 }];
       const [mtdRow] = (await query(
         `SELECT COALESCE(SUM(i.net_amount),0) AS v,
@@ -5568,11 +5573,11 @@ router.get(
          FROM sal_invoices i
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND i.invoice_date BETWEEN :from AND :to`,
         {
           companyId,
-          branchId, branchIdsStr,
+          ...bp,
           from: toDateStr(monthStart),
           to: toDateStr(today),
         },
@@ -5584,11 +5589,11 @@ router.get(
          FROM sal_invoices i
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND i.invoice_date BETWEEN :from AND :to`,
         {
           companyId,
-          branchId, branchIdsStr,
+          ...bp,
           from: toDateStr(weekStart),
           to: toDateStr(today),
         },
@@ -5600,9 +5605,9 @@ router.get(
          FROM sal_invoices i
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND DATE(i.invoice_date) = :d`,
-        { companyId, branchId, branchIdsStr, d: toDateStr(today) },
+        { companyId, ...bp, d: toDateStr(today) },
       ).catch(() => [])) || [{ v: 0 }];
       async function grossBetween(from, to) {
         const rows = (await query(
@@ -5614,9 +5619,9 @@ router.get(
                LEFT JOIN inv_items it ON it.id = d.item_id AND it.company_id = i.company_id
         LEFT JOIN adm_users u ON u.id = d.created_by
          WHERE i.company_id = :companyId
-                AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+                AND ${branchClauseInv}
                 AND i.invoice_date BETWEEN :from AND :to`,
-          { companyId, branchId, from: toDateStr(from), to: toDateStr(to) },
+          { companyId, ...bp, from: toDateStr(from), to: toDateStr(to) },
         ).catch(() => [])) || [{ gp: 0 }];
         return Number(rows?.[0]?.gp || 0);
       }
@@ -5635,14 +5640,14 @@ router.get(
              LEFT JOIN inv_items it ON it.id = d.item_id AND it.company_id = i.company_id
         LEFT JOIN adm_users u ON u.id = d.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND i.invoice_date BETWEEN :from AND :to
             GROUP BY it.item_name
             ORDER BY value DESC
             LIMIT ${topProductsLimit}`,
           {
             companyId,
-            branchId, branchIdsStr,
+            ...bp,
             from: toDateStr(fromFy),
             to: toDateStr(today),
           },
@@ -5657,14 +5662,14 @@ router.get(
              LEFT JOIN sal_customers c ON c.id = i.customer_id AND c.company_id = i.company_id
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND i.invoice_date BETWEEN :from AND :to
             GROUP BY COALESCE(c.customer_name,'Unknown')
             ORDER BY value DESC
             LIMIT ${topCustomersLimit}`,
           {
             companyId,
-            branchId, branchIdsStr,
+            ...bp,
             from: toDateStr(fromFy),
             to: toDateStr(today),
           },
@@ -5688,13 +5693,13 @@ router.get(
              LEFT JOIN inv_item_groups g ON g.id = it.${hasGroupId ? "group_id" : "item_group_id"}
         LEFT JOIN adm_users u ON u.id = d.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND i.invoice_date BETWEEN :from AND :to
             GROUP BY COALESCE(g.group_name,'Unassigned')
             ORDER BY value DESC`,
           {
             companyId,
-            branchId, branchIdsStr,
+            ...bp,
             from: toDateStr(fromFy),
             to: toDateStr(today),
           },
@@ -5709,13 +5714,13 @@ router.get(
              LEFT JOIN sal_customers c ON c.id = i.customer_id AND c.company_id = i.company_id
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND i.invoice_date BETWEEN :from AND :to
             GROUP BY UPPER(COALESCE(c.customer_type,'OTHER'))
             ORDER BY value DESC`,
           {
             companyId,
-            branchId, branchIdsStr,
+            ...bp,
             from: toDateStr(fromFy),
             to: toDateStr(today),
           },
@@ -5742,11 +5747,11 @@ router.get(
          FROM sal_invoices i
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE i.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr))
+              AND ${branchClauseInv}
               AND YEAR(i.invoice_date) = YEAR(CURDATE())
             GROUP BY ym
             ORDER BY ym`,
-          { companyId, branchId, branchIdsStr },
+          { companyId, ...bp },
         ).catch(() => [])) || [];
       const monthlyRevenue = monthlyRows.map((r) => {
         const m = Number(String(r.ym || "").split("-")[1] || 0);

@@ -10,6 +10,7 @@ import {
 } from "../middleware/auth.js";
 import { requirePermission } from "../middleware/requirePermission.js";
 import { query } from "../db/pool.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 import * as hrController from "../controllers/hr.controller.js";
 import * as perfController from "../controllers/performance.controller.js";
 import * as trainController from "../controllers/training.controller.js";
@@ -1270,18 +1271,20 @@ router.get(
   requireBranchScope,
   async (req, res, next) => {
     try {
-      const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
+      const { companyId } = req.scope || {};
+      const bf = buildBranchFilter(req.scope, "", req.user);
+      const p = { companyId, ...bf.params };
       const [employees] = await query(
-        "SELECT COUNT(*) as count FROM hr_employees WHERE company_id = :companyId AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr)) AND status IN ('ACTIVE','PROBATION') AND deleted_at IS NULL",
-        { companyId, branchId, branchIdsStr },
+        `SELECT COUNT(*) as count FROM hr_employees WHERE company_id = :companyId AND ${bf.clause} AND status IN ('ACTIVE','PROBATION') AND deleted_at IS NULL`,
+        p,
       ).catch(() => [{ count: 0 }]);
       const [onLeave] = await query(
-        "SELECT COUNT(*) as count FROM hr_attendance WHERE company_id = :companyId AND attendance_date = CURDATE() AND status = 'ON_LEAVE'",
-        { companyId },
+        `SELECT COUNT(*) as count FROM hr_attendance WHERE company_id = :companyId AND ${bf.clause} AND attendance_date = CURDATE() AND status = 'ON_LEAVE'`,
+        p,
       ).catch(() => [{ count: 0 }]);
       const [attendance] = await query(
-        "SELECT COUNT(*) as count FROM hr_attendance WHERE company_id = :companyId AND attendance_date = CURDATE() AND status IN ('PRESENT','LATE')",
-        { companyId },
+        `SELECT COUNT(*) as count FROM hr_attendance WHERE company_id = :companyId AND ${bf.clause} AND attendance_date = CURDATE() AND status IN ('PRESENT','LATE')`,
+        p,
       ).catch(() => [{ count: 0 }]);
       const [pendingLeave] = await query(
         "SELECT COUNT(*) as count FROM hr_leave_requests WHERE company_id = :companyId AND status IN ('PENDING','SUBMITTED')",

@@ -13,6 +13,7 @@ import {
   requireCompanyScope,
   requireBranchScope,
 } from "../middleware/auth.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 import {
   requirePermission,
   requireAnyPermission,
@@ -10845,7 +10846,9 @@ router.get(
   requireBranchScope,
   async (req, res, next) => {
     try {
-      const { companyId, branchId = null, branchIdsStr = '' } = req.scope || {};
+      const { companyId } = req.scope || {};
+      const bfP = buildBranchFilter(req.scope, "p", req.user);
+      const bfB = buildBranchFilter(req.scope, "b", req.user);
       const top = Math.max(1, Math.min(50, Number(req.query.top || 10)));
       const now = new Date();
       const qFrom = req.query.from ? new Date(String(req.query.from)) : null;
@@ -10883,9 +10886,9 @@ router.get(
          FROM pur_orders p
         LEFT JOIN adm_users u ON u.id = p.created_by
          WHERE p.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(p.branch_id, :branchIdsStr))
+              AND ${bfP.clause}
               AND p.po_date BETWEEN :from AND :to`,
-          { companyId, branchId, from: asDateStr(a), to: asDateStr(b) },
+          { companyId, ...bfP.params, from: asDateStr(a), to: asDateStr(b) },
         ).catch(() => []);
         return Number(rows?.[0]?.amt || 0);
       }
@@ -10897,9 +10900,9 @@ router.get(
          FROM pur_bills b
         LEFT JOIN adm_users u ON u.id = b.created_by
          WHERE b.company_id = :companyId
-              AND (:branchIdsStr = '' OR FIND_IN_SET(b.branch_id, :branchIdsStr))
+              AND ${bfB.clause}
               AND b.bill_date BETWEEN :from AND :to`,
-          { companyId, branchId, from: asDateStr(a), to: asDateStr(b) },
+          { companyId, ...bfB.params, from: asDateStr(a), to: asDateStr(b) },
         ).catch(() => []);
         return Number(rows?.[0]?.amt || 0);
       }
@@ -10925,21 +10928,21 @@ router.get(
             FROM pur_orders p
         LEFT JOIN adm_users u ON u.id = p.created_by
          WHERE p.company_id = :companyId
-             AND (:branchIdsStr = '' OR FIND_IN_SET(p.branch_id, :branchIdsStr))
+             AND ${bfP.clause}
              AND p.po_date BETWEEN :from AND :to
            GROUP BY DATE_FORMAT(p.po_date, '%Y-%m-01')
           UNION ALL
           SELECT DATE_FORMAT(b.bill_date, '%Y-%m-01') AS ym, 0 AS order_total, SUM(b.net_amount) AS purchase_total
             FROM pur_bills b
            WHERE b.company_id = :companyId
-             AND (:branchIdsStr = '' OR FIND_IN_SET(b.branch_id, :branchIdsStr))
+             AND ${bfB.clause}
              AND b.bill_date BETWEEN :from AND :to
            GROUP BY DATE_FORMAT(b.bill_date, '%Y-%m-01')
         ) x
         GROUP BY ym
         ORDER BY ym ASC
         `,
-        { companyId, branchId, branchIdsStr, from: asDateStr(from), to: asDateStr(to) },
+        { companyId, ...bfP.params, from: asDateStr(from), to: asDateStr(to) },
       ).catch(() => []);
       const monthWiseTrend = trendRows.map((r) => ({
         label: r.ym?.slice(0, 7) || "",
@@ -10960,14 +10963,15 @@ router.get(
           JOIN pur_suppliers s ON s.id = b.supplier_id
         LEFT JOIN adm_users u ON u.id = b.created_by
          WHERE b.company_id = :companyId
-           AND (:branchIdsStr = '' OR FIND_IN_SET(b.branch_id, :branchIdsStr))
+           AND ${bfB.clause}
            AND b.bill_date BETWEEN :from AND :to
          GROUP BY s.supplier_name
          ORDER BY value DESC
          LIMIT ${topLimit}
         `,
         {
-          branchId, branchIdsStr,
+          companyId,
+          ...bfB.params,
           from: asDateStr(from),
           to: asDateStr(to),
         },
@@ -11933,22 +11937,33 @@ router.post(
           }
         }
         if (!paymentAccountId) {
-          // 1. Try finding paymentAccountId from pos_payment_modes for the selected paymentMethod
+          const effectiveBranchId = toNumber(body.branch_id) || toNumber(branchId) || null;
+          // 1. Try finding paymentAccountId from pos_payment_modes for the selected paymentMethod (branch-specific first)
           const [modeRows] = await conn.execute(
             `SELECT account FROM pos_payment_modes 
-             WHERE company_id = :companyId AND (name = :pm OR type = :pm) AND account IS NOT NULL AND is_active = 1 LIMIT 1`,
-            { companyId, pm: paymentMethod }
+             WHERE company_id = :companyId
+               AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
+               AND (name = :pm OR type = :pm) AND account IS NOT NULL AND is_active = 1
+             ORDER BY CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END, id ASC
+             LIMIT 1`,
+            { companyId, branchId: effectiveBranchId, pm: paymentMethod }
           ).catch(() => [[]]);
           if (modeRows?.[0]?.account) {
             paymentAccountId = toNumber(modeRows[0].account);
           }
-          // 2. Try General Settings
+          // 2. Try General Settings (branch-specific first)
           if (!paymentAccountId) {
             const [settRows] = await conn.execute(
               `SELECT setting_value FROM adm_system_settings 
-               WHERE (company_id = :companyId OR company_id IS NULL) AND setting_key = 'POS_DIRECT_PURCHASE_PAYMENT_ACCOUNT_ID'
-               ORDER BY company_id DESC LIMIT 1`,
-              { companyId }
+               WHERE (company_id = :companyId OR company_id IS NULL)
+                 AND (:branchId IS NULL OR branch_id = :branchId OR branch_id IS NULL OR branch_id = 0)
+                 AND setting_key = 'POS_DIRECT_PURCHASE_PAYMENT_ACCOUNT_ID'
+               ORDER BY
+                 CASE WHEN :branchId IS NOT NULL AND branch_id = :branchId THEN 0 ELSE 1 END,
+                 company_id DESC,
+                 id DESC
+               LIMIT 1`,
+              { companyId, branchId: effectiveBranchId }
             ).catch(() => [[]]);
             if (settRows?.[0]?.setting_value) {
               paymentAccountId = toNumber(settRows[0].setting_value);

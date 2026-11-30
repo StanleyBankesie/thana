@@ -7,6 +7,7 @@ import {
   requireBranchScope,
 } from "../middleware/auth.js";
 import { query } from "../db/pool.js";
+import { buildBranchFilter } from "../utils/branchScope.js";
 import {
   getDashboards,
   getSalesReport,
@@ -112,14 +113,16 @@ router.get("/inventory-report", (req, res, next) => getInventoryReport(req, res,
 // ===== DASHBOARD STATS (legacy for landing page) =====
 router.get("/dashboard-stats", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const whereBranch = bf.clause;
+    const p = { companyId, ...bf.params };
 
     const [[s], [pu], [inv], [hr]] = await Promise.all([
-      sq("SELECT COALESCE(SUM(total_amount),0) as total FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id,:branchIdsStr) OR branch_id IS NULL) AND invoice_date >= DATE_SUB(NOW(),INTERVAL 30 DAY)", p, [{ total: 0 }]),
-      sq("SELECT COALESCE(SUM(total_amount),0) as total FROM pur_orders WHERE (company_id = :companyId OR company_id IS NULL) AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id,:branchIdsStr) OR branch_id IS NULL) AND po_date >= DATE_SUB(NOW(),INTERVAL 30 DAY)", p, [{ total: 0 }]),
-      sq("SELECT COUNT(DISTINCT item_id) as count FROM inv_stock_balances WHERE (company_id = :companyId OR company_id IS NULL) AND (:branchIdsStr = '' OR FIND_IN_SET(branch_id,:branchIdsStr) OR branch_id IS NULL)", p, [{ count: 0 }]),
-      sq("SELECT COUNT(*) as count FROM hr_employees WHERE (company_id = :companyId OR company_id IS NULL) AND status IN ('ACTIVE','PROBATION') AND deleted_at IS NULL", p, [{ count: 0 }]),
+      sq(`SELECT COALESCE(SUM(total_amount),0) as total FROM sal_invoices WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND invoice_date >= DATE_SUB(NOW(),INTERVAL 30 DAY)`, p, [{ total: 0 }]),
+      sq(`SELECT COALESCE(SUM(total_amount),0) as total FROM pur_orders WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND po_date >= DATE_SUB(NOW(),INTERVAL 30 DAY)`, p, [{ total: 0 }]),
+      sq(`SELECT COUNT(DISTINCT item_id) as count FROM inv_stock_balances WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch}`, p, [{ count: 0 }]),
+      sq(`SELECT COUNT(*) as count FROM hr_employees WHERE (company_id = :companyId OR company_id IS NULL) AND ${whereBranch} AND status IN ('ACTIVE','PROBATION') AND deleted_at IS NULL`, p, [{ count: 0 }]),
     ]);
 
     res.json({
@@ -141,11 +144,13 @@ router.get("/dashboard-stats", async (req, res, next) => {
 // ===== EXECUTIVE DASHBOARD =====
 router.get("/executive-dashboard", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
+    const { companyId } = req.scope || {};
     const { from, to } = req.query;
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
-    const whereSbBranch = "(:branchId IS NULL OR sb.branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr) OR sb.branch_id IS NULL)";
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfSb = buildBranchFilter(req.scope, "sb", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
+    const whereSbBranch = bfSb.clause;
 
     const [
       [revenue], [purchases], [invSummary], [projects], [production], [employees],
@@ -343,10 +348,13 @@ router.get("/executive-dashboard", async (req, res, next) => {
 // ===== FINANCIAL ANALYTICS =====
 router.get("/financial", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
+    const { companyId } = req.scope || {};
     const months = parseInt(req.query.months) || 6;
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfInv = buildBranchFilter(req.scope, "i", req.user);
+    const bfPo = buildBranchFilter(req.scope, "o", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const [
       [summaryRev],
@@ -368,12 +376,12 @@ router.get("/financial", async (req, res, next) => {
           GROUP BY month ORDER BY month ASC LIMIT ${months}`, p, []),
       sq(`SELECT c.id, c.customer_name, COALESCE(SUM(i.total_amount), 0) as revenue, COUNT(i.id) as invoices
           FROM sal_customers c
-          JOIN sal_invoices i ON i.customer_id = c.id AND (i.company_id = :companyId OR i.company_id IS NULL) AND (:branchId IS NULL OR i.branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(i.branch_id, :branchIdsStr) OR i.branch_id IS NULL)
+          JOIN sal_invoices i ON i.customer_id = c.id AND (i.company_id = :companyId OR i.company_id IS NULL) AND ${bfInv.clause}
           WHERE (c.company_id = :companyId OR c.company_id IS NULL) AND i.status NOT IN ('CANCELLED','DRAFT')
           GROUP BY c.id, c.customer_name ORDER BY revenue DESC LIMIT 10`, p, []),
       sq(`SELECT s.id, s.supplier_name, COALESCE(SUM(o.total_amount), 0) as spend, COUNT(o.id) as orders
           FROM pur_suppliers s
-          JOIN pur_orders o ON o.supplier_id = s.id AND (o.company_id = :companyId OR o.company_id IS NULL) AND (:branchId IS NULL OR o.branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(o.branch_id, :branchIdsStr) OR o.branch_id IS NULL)
+          JOIN pur_orders o ON o.supplier_id = s.id AND (o.company_id = :companyId OR o.company_id IS NULL) AND ${bfPo.clause}
           WHERE (s.company_id = :companyId OR s.company_id IS NULL) AND o.status NOT IN ('CANCELLED')
           GROUP BY s.id, s.supplier_name ORDER BY spend DESC LIMIT 10`, p, []),
     ]);
@@ -408,10 +416,9 @@ router.get("/financial", async (req, res, next) => {
 router.get("/inventory", async (req, res, next) => {
   try {
     const companyId = req.scope?.companyId || req.user?.company_id || req.user?.companyId || 1;
-    const branchId = req.scope?.branchId || req.user?.branch_id || req.user?.branchId || null;
-    const branchIdsStr = req.scope?.branchIdsStr || (branchId ? String(branchId) : "");
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR sb.branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(sb.branch_id, :branchIdsStr) OR sb.branch_id IS NULL)";
+    const bfSb = buildBranchFilter(req.scope, "sb", req.user);
+    const p = { companyId, ...bfSb.params };
+    const whereBranch = bfSb.clause;
 
     const [
       [summary],
@@ -500,10 +507,10 @@ router.get("/inventory", async (req, res, next) => {
 router.get("/projects", async (req, res, next) => {
   try {
     const companyId = req.scope?.companyId || req.user?.company_id || req.user?.companyId || 1;
-    const branchId = req.scope?.branchId || req.user?.branch_id || req.user?.branchId || null;
-    const branchIdsStr = req.scope?.branchIdsStr || (branchId ? String(branchId) : "");
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfProj = buildBranchFilter(req.scope, "p", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const [
       [summary],
@@ -540,7 +547,7 @@ router.get("/projects", async (req, res, next) => {
           COALESCE(e.spent,0) as spent, 0 as income, p.start_date, p.end_date, COALESCE(p.completion_percent,0) as completion_percent
           FROM pm_projects p 
           LEFT JOIN (SELECT project_id, SUM(amount) as spent FROM pm_expenses GROUP BY project_id) e ON e.project_id=p.id
-          WHERE (p.company_id=:companyId OR p.company_id IS NULL) AND (:branchId IS NULL OR p.branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(p.branch_id, :branchIdsStr) OR p.branch_id IS NULL)
+          WHERE (p.company_id=:companyId OR p.company_id IS NULL) AND ${bfProj.clause}
           ORDER BY p.created_at DESC LIMIT 10`, p, []),
       sq(`SELECT p.id, p.project_name, p.budget, COALESCE(e.spent,0) as spent,
           CASE WHEN p.budget > 0 THEN ROUND(COALESCE(e.spent,0)/p.budget*100,1) ELSE 0 END as budgetUsedPct
@@ -587,23 +594,25 @@ router.get("/projects", async (req, res, next) => {
 router.get("/hr", async (req, res, next) => {
   try {
     const { companyId } = req.scope || {};
-    const p = { companyId };
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfEmp = buildBranchFilter(req.scope, "e", req.user);
+    const p = { companyId, ...bf.params };
 
     const [summary, byDept, attendanceToday, recentHires] = await Promise.all([
       sq(`SELECT COUNT(*) as total,
           SUM(CASE WHEN status IN ('ACTIVE','CONFIRMED') THEN 1 ELSE 0 END) as active,
           SUM(CASE WHEN status='PROBATION' THEN 1 ELSE 0 END) as probation
-          FROM hr_employees WHERE (company_id=:companyId OR company_id IS NULL) AND deleted_at IS NULL`, p, [{ total: 0, active: 0, probation: 0 }]),
+          FROM hr_employees WHERE (company_id=:companyId OR company_id IS NULL) AND ${bf.clause} AND deleted_at IS NULL`, p, [{ total: 0, active: 0, probation: 0 }]),
       sq(`SELECT COALESCE(d.dept_name, 'General Administration') as department_name, COUNT(e.id) as count
           FROM hr_employees e LEFT JOIN hr_departments d ON e.dept_id=d.id
-          WHERE (e.company_id=:companyId OR e.company_id IS NULL) AND e.deleted_at IS NULL
+          WHERE (e.company_id=:companyId OR e.company_id IS NULL) AND ${bfEmp.clause} AND e.deleted_at IS NULL
           GROUP BY d.id, d.dept_name ORDER BY count DESC LIMIT 10`, p, []),
       sq(`SELECT SUM(CASE WHEN status='PRESENT' THEN 1 ELSE 0 END) as present,
           SUM(CASE WHEN status='ABSENT' THEN 1 ELSE 0 END) as absent,
           SUM(CASE WHEN status='LATE' THEN 1 ELSE 0 END) as late, COUNT(*) as total
-          FROM hr_attendance WHERE (company_id=:companyId OR company_id IS NULL) AND DATE(attendance_date)=CURDATE()`, p, [{ present: 0, absent: 0, late: 0, total: 0 }]),
+          FROM hr_attendance WHERE (company_id=:companyId OR company_id IS NULL) AND ${bf.clause} AND DATE(attendance_date)=CURDATE()`, p, [{ present: 0, absent: 0, late: 0, total: 0 }]),
       sq(`SELECT first_name, last_name, joining_date as date_joined FROM hr_employees
-          WHERE (company_id=:companyId OR company_id IS NULL) AND deleted_at IS NULL ORDER BY joining_date DESC LIMIT 5`, p, []),
+          WHERE (company_id=:companyId OR company_id IS NULL) AND ${bf.clause} AND deleted_at IS NULL ORDER BY joining_date DESC LIMIT 5`, p, []),
     ]);
 
     res.json({ success: true, data: { summary: summary[0], byDepartment: byDept, attendanceToday: attendanceToday[0], recentHires } });
@@ -615,9 +624,12 @@ router.get("/hr", async (req, res, next) => {
 // ===== POS ANALYTICS =====
 router.get("/pos", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfS = buildBranchFilter(req.scope, "s", req.user);
+    const bfPs = buildBranchFilter(req.scope, "ps", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const [[today], [thisMonth], dailyTrend, topProducts, byBranch] = await Promise.all([
       sq(`SELECT COALESCE(SUM(net_amount),0) as sales, COUNT(*) as txns, COALESCE(AVG(net_amount),0) as avgBasket
@@ -630,11 +642,11 @@ router.get("/pos", async (req, res, next) => {
       sq(`SELECT i.item_name, COALESCE(SUM(sl.qty),0) as qty, COALESCE(SUM(sl.qty),0) as unitsSold, COALESCE(SUM(sl.line_total),0) as revenue
           FROM pos_sale_lines sl JOIN inv_items i ON sl.item_id=i.id
           JOIN pos_sales s ON sl.sale_id=s.id
-          WHERE (s.company_id=:companyId OR s.company_id IS NULL) AND (:branchId IS NULL OR s.branch_id=:branchId OR :branchIdsStr='' OR FIND_IN_SET(s.branch_id,:branchIdsStr) OR s.branch_id IS NULL) AND s.status!='VOID' AND s.sale_datetime >= DATE_SUB(CURDATE(),INTERVAL 30 DAY)
+          WHERE (s.company_id=:companyId OR s.company_id IS NULL) AND ${bfS.clause} AND s.status!='VOID' AND s.sale_datetime >= DATE_SUB(CURDATE(),INTERVAL 30 DAY)
           GROUP BY sl.item_id, i.item_name ORDER BY revenue DESC LIMIT 10`, p, []),
       sq(`SELECT b.branch_name, COALESCE(SUM(ps.net_amount),0) as sales, COUNT(*) as txns
           FROM pos_sales ps JOIN adm_branches b ON ps.branch_id=b.id
-          WHERE (ps.company_id=:companyId OR ps.company_id IS NULL) AND (:branchId IS NULL OR ps.branch_id=:branchId OR :branchIdsStr='' OR FIND_IN_SET(ps.branch_id,:branchIdsStr) OR ps.branch_id IS NULL) AND ps.status!='VOID' AND MONTH(ps.sale_datetime)=MONTH(CURDATE())
+          WHERE (ps.company_id=:companyId OR ps.company_id IS NULL) AND ${bfPs.clause} AND ps.status!='VOID' AND MONTH(ps.sale_datetime)=MONTH(CURDATE())
           GROUP BY ps.branch_id, b.branch_name ORDER BY sales DESC`, p, []),
     ]);
 
@@ -654,9 +666,10 @@ router.get("/pos", async (req, res, next) => {
 // ===== TRANSPORT ANALYTICS =====
 router.get("/transport", async (req, res, next) => {
   try {
-    const { companyId, branchIdsStr = "" } = req.scope || {};
-    const p = { companyId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchIdsStr='' OR FIND_IN_SET(branch_id,:branchIdsStr) OR branch_id IS NULL)";
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const [[deliverySummary], [financialSummary], deliveriesTrend, recentDeliveries] = await Promise.all([
       sq(`SELECT COUNT(*) as total,
@@ -725,10 +738,12 @@ router.get("/maintenance-analytics", async (req, res, next) => {
 // ===== PURCHASE ANALYTICS =====
 router.get("/purchase", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
+    const { companyId } = req.scope || {};
     const months = parseInt(req.query.months) || 6;
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfO = buildBranchFilter(req.scope, "o", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const [[summary], byStatus, spendTrend, topSuppliers] = await Promise.all([
       sq(`SELECT COUNT(*) as total, 
@@ -744,7 +759,7 @@ router.get("/purchase", async (req, res, next) => {
           GROUP BY month ORDER BY month ASC LIMIT ${months}`, p, []),
       sq(`SELECT s.id, s.supplier_name, COUNT(o.id) as orders, COALESCE(SUM(o.total_amount),0) as spend 
           FROM pur_orders o JOIN pur_suppliers s ON o.supplier_id=s.id 
-          WHERE (o.company_id=:companyId OR o.company_id IS NULL) AND (:branchId IS NULL OR o.branch_id=:branchId OR :branchIdsStr='' OR FIND_IN_SET(o.branch_id,:branchIdsStr) OR o.branch_id IS NULL) AND o.status NOT IN ('CANCELLED') 
+          WHERE (o.company_id=:companyId OR o.company_id IS NULL) AND ${bfO.clause} AND o.status NOT IN ('CANCELLED') 
           GROUP BY o.supplier_id, s.supplier_name, s.id ORDER BY spend DESC LIMIT 10`, p, []),
     ]);
     res.json({ success: true, data: { summary, byStatus, spendTrend, topSuppliers } });
@@ -755,10 +770,10 @@ router.get("/purchase", async (req, res, next) => {
 router.get("/production", async (req, res, next) => {
   try {
     const companyId = req.scope?.companyId || req.user?.company_id || req.user?.companyId || 1;
-    const branchId = req.scope?.branchId || req.user?.branch_id || req.user?.branchId || null;
-    const branchIdsStr = req.scope?.branchIdsStr || (branchId ? String(branchId) : "");
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfWo = buildBranchFilter(req.scope, "wo", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const [
       [summary],
@@ -784,7 +799,7 @@ router.get("/production", async (req, res, next) => {
       sq(`SELECT COUNT(*) as total_qc, SUM(CASE WHEN quality_status='PASSED' THEN 1 ELSE 0 END) as passed_qc, COALESCE(SUM(rejected_qty),0) as total_defects FROM prod_qc_inspections WHERE (company_id=:companyId OR company_id IS NULL) AND ${whereBranch}`, p, [{ total_qc:0, passed_qc:0, total_defects:0 }]),
       sq(`SELECT status, COUNT(*) as count FROM prod_work_orders WHERE (company_id=:companyId OR company_id IS NULL) AND ${whereBranch} GROUP BY status`, p, []),
       sq(`SELECT DATE_FORMAT(COALESCE(work_order_date, created_at),'%Y-%m') as month, COUNT(*) as orders, COALESCE(SUM(CASE WHEN status='COMPLETED' THEN qty_to_produce ELSE 0 END),0) as produced, COALESCE(SUM(qty_to_produce),0) as planned FROM prod_work_orders WHERE (company_id=:companyId OR company_id IS NULL) AND ${whereBranch} GROUP BY month ORDER BY month ASC LIMIT 6`, p, []),
-      sq(`SELECT COALESCE(i.item_name, b.bom_name, 'Manufactured Good') as item_name, COALESCE(i.item_code, CONCAT('BOM-',b.id)) as item_code, COUNT(wo.id) as runs, COALESCE(SUM(wo.qty_to_produce),0) as total_qty FROM prod_work_orders wo LEFT JOIN prod_boms b ON wo.bom_id=b.id LEFT JOIN inv_items i ON b.item_id=i.id WHERE (wo.company_id=:companyId OR wo.company_id IS NULL) AND (:branchId IS NULL OR wo.branch_id=:branchId OR :branchIdsStr='' OR FIND_IN_SET(wo.branch_id,:branchIdsStr) OR wo.branch_id IS NULL) GROUP BY b.id, i.id, i.item_name, b.bom_name, i.item_code ORDER BY total_qty DESC LIMIT 5`, p, []),
+      sq(`SELECT COALESCE(i.item_name, b.bom_name, 'Manufactured Good') as item_name, COALESCE(i.item_code, CONCAT('BOM-',b.id)) as item_code, COUNT(wo.id) as runs, COALESCE(SUM(wo.qty_to_produce),0) as total_qty FROM prod_work_orders wo LEFT JOIN prod_boms b ON wo.bom_id=b.id LEFT JOIN inv_items i ON b.item_id=i.id WHERE (wo.company_id=:companyId OR wo.company_id IS NULL) AND ${bfWo.clause} GROUP BY b.id, i.id, i.item_name, b.bom_name, i.item_code ORDER BY total_qty DESC LIMIT 5`, p, []),
     ]);
 
     const goodOutput = Number(jcSummary?.good_qty || 0);
@@ -846,10 +861,12 @@ router.get("/service", async (req, res, next) => {
 router.get("/administration", async (req, res, next) => {
   try {
     const { companyId } = req.scope || {};
-    const p = { companyId };
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfU = buildBranchFilter(req.scope, "u", req.user);
+    const p = { companyId, ...bf.params };
     const [[userSummary], roleDistribution] = await Promise.all([
-      sq("SELECT COUNT(*) as total, SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) as active, SUM(CASE WHEN is_active=0 THEN 1 ELSE 0 END) as inactive FROM adm_users WHERE (company_id=:companyId OR company_id IS NULL)", p, [{total:0,active:0,inactive:0}]),
-      sq("SELECT r.name as role_name, COUNT(u.id) as userCount FROM adm_roles r LEFT JOIN adm_users u ON u.role_id=r.id AND (u.company_id=:companyId OR u.company_id IS NULL) WHERE (r.company_id=:companyId OR r.company_id IS NULL) GROUP BY r.id, r.name ORDER BY userCount DESC LIMIT 10", p, []),
+      sq(`SELECT COUNT(*) as total, SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) as active, SUM(CASE WHEN is_active=0 THEN 1 ELSE 0 END) as inactive FROM adm_users WHERE (company_id=:companyId OR company_id IS NULL) AND ${bf.clause}`, p, [{total:0,active:0,inactive:0}]),
+      sq(`SELECT r.name as role_name, COUNT(u.id) as userCount FROM adm_roles r LEFT JOIN adm_users u ON u.role_id=r.id AND (u.company_id=:companyId OR u.company_id IS NULL) AND ${bfU.clause} WHERE (r.company_id=:companyId OR r.company_id IS NULL) GROUP BY r.id, r.name ORDER BY userCount DESC LIMIT 10`, p, []),
     ]);
     res.json({ success: true, data: { users: userSummary, roleDistribution } });
   } catch (err) { next(err); }
@@ -858,9 +875,11 @@ router.get("/administration", async (req, res, next) => {
 // ===== CROSS MODULE ANALYTICS =====
 router.get("/cross-module", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfP = buildBranchFilter(req.scope, "p", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bfP.clause;
 
     const [projectProfitability, productionVsInventory, inventoryPosSales] = await Promise.all([
       sq(`SELECT p.project_name, 
@@ -900,9 +919,10 @@ router.get("/cross-module", async (req, res, next) => {
 // ===== AI INSIGHTS =====
 router.get("/insights", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const insights = [];
     const [[rev], lowStock, overBudget, overdueTasks, scrapAnomaly, openMaint] = await Promise.all([
@@ -1094,10 +1114,16 @@ router.post("/drill-down", async (req, res, next) => {
     const { from, to, customerId, supplierId, warehouseId, categoryId, status, branchId: filterBranchId } = filters;
 
     const activeBranchId = filterBranchId || branchId;
+    const drillScope = {
+      ...(req.scope || {}),
+      branchId: activeBranchId,
+      branchIdsStr: activeBranchId ? String(activeBranchId) : (req.scope?.branchIdsStr || ""),
+      isBranchBased: activeBranchId ? true : req.scope?.isBranchBased,
+    };
+    const bf = buildBranchFilter(drillScope, "", req.user);
     const p = {
       companyId,
-      branchId: activeBranchId,
-      branchIdsStr: String(branchIdsStr || (activeBranchId ? String(activeBranchId) : "")),
+      ...bf.params,
       from: from || null,
       to: to || null,
       customerId: customerId || null,
@@ -1106,7 +1132,7 @@ router.post("/drill-down", async (req, res, next) => {
       categoryId: categoryId || null,
       status: status || null,
     };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const whereBranch = bf.clause;
     const dateRangeSales = from && to ? "AND invoice_date BETWEEN :from AND :to" : from ? "AND invoice_date >= :from" : to ? "AND invoice_date <= :to" : "";
     const dateRangePurch = from && to ? "AND po_date BETWEEN :from AND :to" : from ? "AND po_date >= :from" : to ? "AND po_date <= :to" : "";
     const dateRangeWO = from && to ? "AND work_order_date BETWEEN :from AND :to" : from ? "AND work_order_date >= :from" : to ? "AND work_order_date <= :to" : "";
@@ -1337,9 +1363,10 @@ router.post("/drill-down", async (req, res, next) => {
 // ===== EXECUTIVE DIAGNOSTICS & ANOMALIES =====
 router.get("/diagnostics", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const diagnostics = [];
     const [
@@ -1443,13 +1470,15 @@ router.get("/diagnostics", async (req, res, next) => {
 // ===== ALERTS CENTER =====
 router.get("/alerts", async (req, res, next) => {
   try {
-    const { companyId, branchId = null, branchIdsStr = "" } = req.scope || {};
-    const p = { companyId, branchId, branchIdsStr: String(branchIdsStr || "") };
-    const whereBranch = "(:branchId IS NULL OR branch_id = :branchId OR :branchIdsStr = '' OR FIND_IN_SET(branch_id, :branchIdsStr) OR branch_id IS NULL)";
+    const { companyId } = req.scope || {};
+    const bf = buildBranchFilter(req.scope, "", req.user);
+    const bfSb = buildBranchFilter(req.scope, "sb", req.user);
+    const p = { companyId, ...bf.params };
+    const whereBranch = bf.clause;
 
     const alerts = [];
     const [lowStock, overBudget, overdueTasks, vehicles, openMaint, pendingPOs] = await Promise.all([
-      sq(`SELECT i.item_name, COALESCE(sb.qty,0) as qty, COALESCE(r.reorder_level,0) as reorder FROM inv_items i LEFT JOIN inv_stock_balances sb ON sb.item_id=i.id AND (sb.company_id=:companyId OR sb.company_id IS NULL) AND (:branchId IS NULL OR sb.branch_id=:branchId OR :branchIdsStr='' OR FIND_IN_SET(sb.branch_id,:branchIdsStr) OR sb.branch_id IS NULL) LEFT JOIN inv_reorder_points r ON r.item_id=i.id AND (r.company_id=:companyId OR r.company_id IS NULL) WHERE (i.company_id=:companyId OR i.company_id IS NULL) AND COALESCE(sb.qty,0) <= COALESCE(r.reorder_level,0) AND r.reorder_level IS NOT NULL LIMIT 20`, p, []),
+      sq(`SELECT i.item_name, COALESCE(sb.qty,0) as qty, COALESCE(r.reorder_level,0) as reorder FROM inv_items i LEFT JOIN inv_stock_balances sb ON sb.item_id=i.id AND (sb.company_id=:companyId OR sb.company_id IS NULL) AND ${bfSb.clause} LEFT JOIN inv_reorder_points r ON r.item_id=i.id AND (r.company_id=:companyId OR r.company_id IS NULL) WHERE (i.company_id=:companyId OR i.company_id IS NULL) AND COALESCE(sb.qty,0) <= COALESCE(r.reorder_level,0) AND r.reorder_level IS NOT NULL LIMIT 20`, p, []),
       sq(`SELECT p.project_name, p.budget, COALESCE(SUM(e.amount),0) as spent FROM pm_projects p LEFT JOIN pm_expenses e ON e.project_id=p.id WHERE (p.company_id=:companyId OR p.company_id IS NULL) AND COALESCE(p.project_status,'') IN ('IN_PROGRESS','active','IN PROGRESS','EXECUTION') AND p.budget > 0 GROUP BY p.id, p.project_name, p.budget HAVING spent > p.budget LIMIT 10`, p, []),
       sq(`SELECT task_title, end_date FROM pm_tasks WHERE (company_id=:companyId OR company_id IS NULL) AND status NOT IN ('COMPLETED','CANCELLED') AND end_date < CURDATE() LIMIT 10`, p, []),
       sq("SELECT vehicle_number, model FROM trans_vehicles WHERE (company_id=:companyId OR company_id IS NULL) AND status='MAINTENANCE' AND deleted_at IS NULL LIMIT 10", p, []),

@@ -310,61 +310,77 @@ export async function requireBranchScope(req, res, next) {
       enforceIsolation = await isBranchIsolationEnabled(companyId, "BRANCH_ISOLATE_REPORTS", false);
     }
 
-    if (enforceIsolation) {
-      const allowedBranches = Array.isArray(req.user?.branchIds) && req.user.branchIds.length > 0
-        ? req.user.branchIds.map(Number)
-        : (req.user?.branchId || req.user?.branch_id)
-          ? [Number(req.user.branchId || req.user.branch_id)]
-          : [];
+    const allowedBranches = Array.isArray(req.user?.branchIds) && req.user.branchIds.length > 0
+      ? req.user.branchIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+      : Number(req.user?.branchId || req.user?.branch_id) > 0
+        ? [Number(req.user.branchId || req.user.branch_id)]
+        : [];
 
+    if (enforceIsolation) {
       let targetBranchId = null;
-      if (rawBranchId && rawBranchId !== "all" && Number(rawBranchId)) {
+      if (rawBranchId && rawBranchId !== "all" && Number(rawBranchId) > 0) {
         targetBranchId = Number(rawBranchId);
       } else if (allowedBranches.length > 0) {
         targetBranchId = allowedBranches[0];
-      } else {
-        targetBranchId = Number(req.user?.branchId || req.user?.branch_id) || 1;
       }
 
-      req.scope.branchId = targetBranchId;
-      req.scope.branchIdsStr = String(targetBranchId);
-      req.query.branchId = String(targetBranchId);
-      req.query.branch_id = String(targetBranchId);
+      if (targetBranchId) {
+        req.scope.branchId = targetBranchId;
+        req.scope.branchIdsStr = String(targetBranchId);
+        req.query.branchId = String(targetBranchId);
+        req.query.branch_id = String(targetBranchId);
+        req.scope.isBranchBased = true;
+      } else {
+        req.scope.branchId = null;
+        req.scope.branchIdsStr = "";
+        req.scope.isBranchBased = false;
+      }
       req.scope.isBranchIsolated = true;
       return next();
     }
 
     // If 'all' branches requested
     if (rawBranchId === "all") {
-      req.scope.branchId = "all";
       if (isSuper) {
+        req.scope.branchId = "all";
         req.scope.branchIdsStr = "";
+        req.scope.isBranchBased = false;
+      } else if (allowedBranches.length > 0) {
+        req.scope.branchId = "all";
+        req.scope.branchIdsStr = allowedBranches.join(",");
+        req.scope.isBranchBased = true;
       } else {
-        const allowed = Array.isArray(req.user?.branchIds) && req.user.branchIds.length > 0
-          ? req.user.branchIds.map(Number)
-          : (req.user?.branchId || req.user?.branch_id)
-            ? [Number(req.user.branchId || req.user.branch_id)]
-            : [];
-        req.scope.branchIdsStr = allowed.join(",");
+        req.scope.branchId = null;
+        req.scope.branchIdsStr = "";
+        req.scope.isBranchBased = false;
       }
       return next();
     }
 
-    const allowedBranches = Array.isArray(req.user?.branchIds) && req.user.branchIds.length > 0
-      ? req.user.branchIds.map(Number)
-      : (req.user?.branchId || req.user?.branch_id)
-        ? [Number(req.user.branchId || req.user.branch_id)]
-        : [];
+    const rawNumericBranch =
+      rawBranchId &&
+      rawBranchId !== "all" &&
+      String(rawBranchId).trim() !== "" &&
+      Number(rawBranchId) > 0
+        ? Number(rawBranchId)
+        : null;
 
     const defaultBranchId =
       allowedBranches[0] ||
-      Number(req.user?.branchId || req.user?.branch_id) ||
-      1;
+      (Number(req.user?.branchId || req.user?.branch_id) > 0
+        ? Number(req.user?.branchId || req.user?.branch_id)
+        : null);
 
-    const branchId = Number(
-      (rawBranchId && rawBranchId !== "all") ? rawBranchId : defaultBranchId,
-    );
+    const branchId = rawNumericBranch || defaultBranchId;
+    if (!branchId) {
+      req.scope.branchId = null;
+      req.scope.branchIdsStr = "";
+      req.scope.isBranchBased = false;
+      return next();
+    }
+
     req.scope.branchId = branchId;
+    req.scope.isBranchBased = true;
 
     // Super user bypass
     if (isSuper) {
