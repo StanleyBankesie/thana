@@ -1795,6 +1795,7 @@ router.get(
         SELECT
           i.id,
           i.branch_id,
+          i.warehouse_id,
           i.item_code,
           i.item_name,
           i.uom,
@@ -10706,6 +10707,7 @@ router.post(
               await conn.execute(
                 `UPDATE inv_items SET
                   branch_id = COALESCE(:branchId, branch_id),
+                  warehouse_id = COALESCE(:warehouseId, warehouse_id),
                   item_name = :itemName, uom = :uom, item_type = :itemType,
                   category_id = :categoryId, item_group_id = :itemGroupId,
                   cost_price = :costPrice, selling_price = :sellingPrice, is_active = :isActive,
@@ -10719,6 +10721,7 @@ router.post(
                  WHERE id = :itemId`,
                 {
                   branchId: whBranchId || null,
+                  warehouseId: openingWarehouseId || null,
                   itemName,
                   uom,
                   itemType,
@@ -10827,6 +10830,7 @@ router.post(
                     await conn.execute(
                       `UPDATE inv_items SET
                         branch_id = COALESCE(:branchId, branch_id),
+                        warehouse_id = COALESCE(:warehouseId, warehouse_id),
                         item_name = :itemName, uom = :uom, item_type = :itemType,
                         category_id = :categoryId, item_group_id = :itemGroupId,
                         cost_price = :costPrice, selling_price = :sellingPrice, is_active = :isActive,
@@ -10840,6 +10844,7 @@ router.post(
                        WHERE id = :itemId`,
                       {
                         branchId: whBranchId || null,
+                        warehouseId: openingWarehouseId || null,
                         itemName,
                         uom,
                         itemType,
@@ -10873,6 +10878,7 @@ router.post(
                     await conn.execute(
                       `UPDATE inv_items SET
                         branch_id = COALESCE(:branchId, branch_id),
+                        warehouse_id = COALESCE(:warehouseId, warehouse_id),
                         uom = :uom, item_type = :itemType,
                         category_id = :categoryId, item_group_id = :itemGroupId,
                         cost_price = :costPrice, selling_price = :sellingPrice, is_active = :isActive,
@@ -10886,6 +10892,7 @@ router.post(
                        WHERE id = :itemId`,
                       {
                         branchId: whBranchId || null,
+                        warehouseId: openingWarehouseId || null,
                         uom,
                         itemType,
                         categoryId,
@@ -10920,14 +10927,14 @@ router.post(
                   itemCode = `ITM-${String(currentMax).padStart(6, "0")}`;
                   const [insertRetry] = await conn.execute(
                     `INSERT INTO inv_items (
-                      company_id, branch_id, item_code, item_name, uom, item_type,
+                      company_id, branch_id, warehouse_id, item_code, item_name, uom, item_type,
                       category_id, item_group_id, cost_price, selling_price, is_active, created_by,
                       barcode, currency_id, image_url, vat_on_purchase_id, vat_on_sales_id,
                       purchase_account_id, sales_account_id, service_item, is_production_item, is_stockable, is_sellable,
                       is_purchasable, min_stock_level, max_stock_level, reorder_level, safety_stock,
                       description
                     ) VALUES (
-                      :companyId, :branchId, :itemCode, :itemName, :uom, :itemType,
+                      :companyId, :branchId, :warehouseId, :itemCode, :itemName, :uom, :itemType,
                       :categoryId, :itemGroupId, :costPrice, :sellingPrice, :isActive, :createdBy,
                       :barcode, :currencyId, :imageUrl, :vatOnPurchaseId, :vatOnSalesId,
                       :purchaseAccountId, :salesAccountId, :serviceItem, :isProductionItem, :isStockable, :isSellable,
@@ -10937,6 +10944,7 @@ router.post(
                     {
                       companyId,
                       branchId: whBranchId,
+                      warehouseId: openingWarehouseId || null,
                       itemCode,
                       itemName,
                       uom,
@@ -11074,13 +11082,17 @@ router.post(
         throw httpError(400, "VALIDATION_ERROR", "items array is required");
       }
 
-      const [catRows, grpRows] = await Promise.all([
+      const [catRows, grpRows, whRows] = await Promise.all([
         query(
           `SELECT id, category_code, category_name FROM inv_item_categories WHERE company_id = :companyId OR company_id IS NULL`,
           { companyId },
         ).catch(() => []),
         query(
           `SELECT id, group_code, group_name FROM inv_item_groups WHERE company_id = :companyId OR company_id IS NULL`,
+          { companyId },
+        ).catch(() => []),
+        query(
+          `SELECT id, warehouse_code, warehouse_name, branch_id FROM inv_warehouses WHERE company_id = :companyId OR company_id IS NULL`,
           { companyId },
         ).catch(() => []),
       ]);
@@ -11094,6 +11106,12 @@ router.post(
       for (const g of grpRows || []) {
         if (g.group_code) grpMap.set(String(g.group_code).trim().toUpperCase(), Number(g.id));
         if (g.group_name) grpMap.set(String(g.group_name).trim().toUpperCase(), Number(g.id));
+      }
+      const whMap = new Map();
+      for (const w of whRows || []) {
+        whMap.set(String(w.id), w);
+        if (w.warehouse_code) whMap.set(String(w.warehouse_code).trim().toUpperCase(), w);
+        if (w.warehouse_name) whMap.set(String(w.warehouse_name).trim().toUpperCase(), w);
       }
 
       let updated = 0;
@@ -11181,6 +11199,13 @@ router.post(
             isActive = actStr === "0" || actStr === "N" || actStr === "NO" || actStr === "FALSE" || actStr === "INACTIVE" ? 0 : 1;
           }
 
+          const rawWh = String(
+            row.warehouse_id ?? row.opening_warehouse_id ?? row.warehouse_name ?? row.warehouse ?? row.warehouse_code ?? "",
+          ).trim().toUpperCase();
+          const matchedWh = rawWh ? whMap.get(rawWh) : null;
+          const warehouseId = matchedWh ? Number(matchedWh.id) : (toNumber(row.warehouse_id || row.opening_warehouse_id) || null);
+          const whBranchId = matchedWh?.branch_id ? Number(matchedWh.branch_id) : null;
+
           await query(
             `UPDATE inv_items
              SET item_name = :itemName,
@@ -11191,7 +11216,9 @@ router.post(
                  barcode = :barcode,
                  cost_price = :costPrice,
                  selling_price = :sellingPrice,
-                 is_active = :isActive
+                 is_active = :isActive,
+                 warehouse_id = COALESCE(:warehouseId, warehouse_id),
+                 branch_id = COALESCE(:whBranchId, branch_id)
              WHERE id = :id AND company_id = :companyId`,
             {
               id: existing.id,
@@ -11205,6 +11232,8 @@ router.post(
               costPrice,
               sellingPrice,
               isActive,
+              warehouseId,
+              whBranchId,
             },
           );
           updated++;
@@ -11550,7 +11579,7 @@ router.put(
       if (!id) throw httpError(400, "VALIDATION_ERROR", "Invalid id");
       const body = req.body || {};
       let branchId = toNumber(body.branch_id);
-      const openingWarehouseId = body.opening_warehouse_id
+      let openingWarehouseId = body.opening_warehouse_id
         ? toNumber(body.opening_warehouse_id)
         : (body.warehouse_id ? toNumber(body.warehouse_id) : null);
       if (openingWarehouseId) {
@@ -11569,8 +11598,11 @@ router.put(
            LIMIT 1`,
           { companyId, whQuery },
         );
-        if (foundWh && foundWh.length > 0 && foundWh[0].branch_id) {
-          branchId = foundWh[0].branch_id;
+        if (foundWh && foundWh.length > 0) {
+          openingWarehouseId = foundWh[0].id;
+          if (foundWh[0].branch_id) {
+            branchId = foundWh[0].branch_id;
+          }
         }
       }
       const hasImageUrl = body.image_url !== undefined ? 1 : 0;

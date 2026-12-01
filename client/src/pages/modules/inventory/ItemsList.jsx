@@ -403,7 +403,9 @@ export default function ItemsList() {
             api.get("/finance/accounts").catch(() => ({ data: { items: [] } })),
             api.get("/inventory/item-types").catch(() => ({ data: { items: [] } })),
             api.get("/sales/price-types?active=true").catch(() => ({ data: { items: [] } })),
-            api.get("/inventory/warehouses").catch(() => ({ data: { items: [] } })),
+            api
+              .get("/inventory/warehouses?all_branches=1")
+              .catch(() => api.get("/inventory/warehouses").catch(() => ({ data: { items: [] } }))),
           ]);
         const cats = Array.isArray(catRes?.data?.items)
           ? catRes.data.items
@@ -1795,6 +1797,7 @@ export default function ItemsList() {
       const idxCost = getColIdx(["COST_PRICE", "STANDARD_COST", "COST"]);
       const idxSell = getColIdx(["SELLING_PRICE", "PRICE"]);
       const idxActive = getColIdx(["IS_ACTIVE", "STATUS", "ACTIVE"]);
+      const idxWarehouse = getColIdx(["WAREHOUSE", "WAREHOUSE_NAME", "WAREHOUSE NAME", "WAREHOUSE_CODE", "WAREHOUSE CODE"]);
 
       if (idxCode === -1 || idxName === -1) {
         toast.error("File must match the Export Items Excel format (missing ITEM_CODE or ITEM_NAME column).");
@@ -1829,6 +1832,7 @@ export default function ItemsList() {
         const cost_price = idxCost >= 0 && raw[idxCost] !== "" ? Number(raw[idxCost]) : "";
         const selling_price = idxSell >= 0 && raw[idxSell] !== "" ? Number(raw[idxSell]) : "";
         const is_active = val(idxActive);
+        const warehouse_name = val(idxWarehouse);
 
         const errs = [];
         const matched = item_code ? byCode.get(item_code.toUpperCase()) : null;
@@ -1889,6 +1893,7 @@ export default function ItemsList() {
             ...(idxCost >= 0 ? { cost_price } : {}),
             ...(idxSell >= 0 ? { selling_price } : {}),
             ...(idxActive >= 0 ? { is_active } : {}),
+            ...(idxWarehouse >= 0 && warehouse_name ? { warehouse_name } : {}),
           },
         });
       }
