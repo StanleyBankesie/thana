@@ -1606,17 +1606,21 @@ export const inv_getStockBalances = async (req, res, next) => {
         sb.updated_at,
         i.item_code,
         i.item_name,
+        i.barcode,
         COALESCE(i.uom, 'PCS') as uom,
         COALESCE(i.cost_price, 0) as cost_price,
         COALESCE(i.selling_price, 0) as selling_price,
         COALESCE(i.reorder_level, 0) as reorder_level,
         COALESCE(i.min_stock_level, 0) as min_stock_level,
         COALESCE(i.max_stock_level, 0) as max_stock_level,
+        COALESCE(i.safety_stock, 0) as safety_stock,
         i.item_type,
         i.is_production_item,
+        ic.category_name,
         ig.group_name,
         COALESCE(w.warehouse_name, pw.warehouse_name, 'General Warehouse') as warehouse_name,
         COALESCE(w.warehouse_code, pw.code, 'WH-GEN') as warehouse_code,
+        COALESCE(br.name, '') as branch_name,
         CASE 
           WHEN pw.id IS NOT NULL THEN 'PRODUCTION'
           ELSE 'INVENTORY'
@@ -1626,6 +1630,8 @@ export const inv_getStockBalances = async (req, res, next) => {
       JOIN inv_items i ON sb.item_id = i.id
       LEFT JOIN inv_warehouses w ON sb.warehouse_id = w.id
       LEFT JOIN prod_warehouses pw ON sb.warehouse_id = pw.id
+      LEFT JOIN adm_branches br ON COALESCE(w.branch_id, sb.branch_id) = br.id
+      LEFT JOIN inv_item_categories ic ON i.category_id = ic.id
       LEFT JOIN inv_item_groups ig ON i.item_group_id = ig.id
       WHERE (sb.company_id = :companyId OR sb.company_id IS NULL)
     `;

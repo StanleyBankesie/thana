@@ -89,7 +89,7 @@ export default function StockUploadPage() {
     };
   }, []);
 
-  const downloadTemplate = () => {
+  const downloadTemplate = async () => {
     if (!branchId) {
       toast.error("Please select a Branch first");
       return;
@@ -99,13 +99,42 @@ export default function StockUploadPage() {
       return;
     }
     try {
-      const header = ["ITEM_CODE", "ITEM_NAME", "GROUP_NAME", "NEW_QTY"];
-      const data = items.map((it) => ({
-        ITEM_CODE: String(it.item_code || ""),
-        ITEM_NAME: String(it.item_name || ""),
-        GROUP_NAME: String(it.group_name || ""),
-        NEW_QTY: "",
-      }));
+      const stockRes = await api
+        .get(`/inventory/stock?warehouse_id=${encodeURIComponent(warehouseId)}`, {
+          headers: branchId ? { "x-branch-id": String(branchId) } : {},
+        })
+        .catch(() => ({ data: { items: [] } }));
+      const stockRows = Array.isArray(stockRes.data?.items) ? stockRes.data.items : [];
+      const availByItemId = new Map();
+      const availByCode = new Map();
+      for (const s of stockRows) {
+        const avail = Number(s.available_qty ?? s.qty ?? 0) || 0;
+        const iid = Number(s.item_id || 0);
+        if (iid > 0) {
+          availByItemId.set(iid, (availByItemId.get(iid) || 0) + avail);
+        }
+        const code = String(s.item_code || "").trim().toUpperCase();
+        if (code) {
+          availByCode.set(code, (availByCode.get(code) || 0) + avail);
+        }
+      }
+
+      const header = ["ITEM_CODE", "ITEM_NAME", "GROUP_NAME", "AVAILABLE_QTY", "NEW_QTY"];
+      const data = items.map((it) => {
+        const iid = Number(it.id || 0);
+        const code = String(it.item_code || "").trim().toUpperCase();
+        const availableQty =
+          (iid > 0 && availByItemId.has(iid) ? availByItemId.get(iid) : undefined) ??
+          (code && availByCode.has(code) ? availByCode.get(code) : undefined) ??
+          0;
+        return {
+          ITEM_CODE: String(it.item_code || ""),
+          ITEM_NAME: String(it.item_name || ""),
+          GROUP_NAME: String(it.group_name || ""),
+          AVAILABLE_QTY: Number(availableQty),
+          NEW_QTY: "",
+        };
+      });
       const ws = XLSX.utils.json_to_sheet(data, { header });
       autosizeWorksheetColumns(ws);
       const wb = XLSX.utils.book_new();
@@ -274,8 +303,8 @@ export default function StockUploadPage() {
             </div>
           </div>
           <div className="text-sm text-slate-600 dark:text-slate-300">
-            Template columns: ITEM_CODE, ITEM_NAME, GROUP_NAME, NEW_QTY. Only
-            ITEM_CODE and NEW_QTY are required; GROUP_NAME is for reference.
+            Template columns: ITEM_CODE, ITEM_NAME, GROUP_NAME, AVAILABLE_QTY, NEW_QTY. Only
+            ITEM_CODE and NEW_QTY are required; GROUP_NAME and AVAILABLE_QTY are for reference.
           </div>
         </div>
       </div>
