@@ -14,6 +14,7 @@ import ExcelJS from "exceljs";
 import { autosizeWorksheetColumns } from "../../../utils/xlsxUtils";
 import SortableHeader from "@/components/SortableHeader.jsx";
 import { usePermission } from "@/auth/PermissionContext.jsx";
+import { useAuth } from "@/auth/AuthContext.jsx";
 import { useViewMode } from "@/hooks/useViewMode";
 import ViewToggle from "@/components/ViewToggle";
 import { Button, Badge } from "@/components/ui";
@@ -25,6 +26,7 @@ import {
   Layers,
   X,
   Plus,
+  RefreshCw,
 } from "lucide-react";
 
 function toCharYorN(val, defaultVal = "Y") {
@@ -50,6 +52,8 @@ function toCharYorN(val, defaultVal = "Y") {
  * @returns {JSX.Element} The item list view.
  */
 export default function ItemsList() {
+  const { user } = useAuth();
+  const canBulkUpdateItems = Number(user?.id) === 1 || Number(user?.sub) === 1;
   const location = useLocation();
   const isPos = location.pathname.startsWith("/pos");
   const itemsBaseRoute = isPos
@@ -68,10 +72,14 @@ export default function ItemsList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [sort, setSort] = useState({ key: "item_code", asc: true });
   const fileInputRef = useRef(null);
+  const bulkUpdateFileInputRef = useRef(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHeaders, setPreviewHeaders] = useState([]);
   const [previewRows, setPreviewRows] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [updatePreviewOpen, setUpdatePreviewOpen] = useState(false);
+  const [updatePreviewRows, setUpdatePreviewRows] = useState([]);
+  const [updatingBulk, setUpdatingBulk] = useState(false);
   const [showBulkOps, setShowBulkOps] = useState(false);
 
   const handleToggleStatus = async (item, targetActive) => {
@@ -219,6 +227,12 @@ export default function ItemsList() {
   const handleBulkUpload = () => {
     if (fileInputRef.current) {
       fileInputRef.current.click();
+    }
+  };
+
+  const handleBulkUpdateUpload = () => {
+    if (bulkUpdateFileInputRef.current) {
+      bulkUpdateFileInputRef.current.click();
     }
   };
 
@@ -1738,6 +1752,188 @@ export default function ItemsList() {
     window.URL.revokeObjectURL(url);
   };
 
+  const processBulkUpdateImport = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const lowerName = file.name.toLowerCase();
+      let rowsMatrix = [];
+      if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
+        const data = await file.arrayBuffer();
+        const wb = XLSX.read(data, { type: "array" });
+        const wsName = wb.SheetNames[0];
+        const ws = wb.Sheets[wsName];
+        rowsMatrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+      } else {
+        const text = await file.text();
+        rowsMatrix = parseCsv(text);
+      }
+
+      if (!rowsMatrix.length) {
+        toast.error("The selected file is empty.");
+        return;
+      }
+
+      const headers = rowsMatrix[0].map((h) => String(h || "").trim());
+      const normHeaders = headers.map((h) => h.replace(/[*_\s]/g, "").toUpperCase());
+      const getColIdx = (aliases) => {
+        for (const a of aliases) {
+          const clean = a.replace(/[*_\s]/g, "").toUpperCase();
+          const idx = normHeaders.indexOf(clean);
+          if (idx !== -1) return idx;
+        }
+        return -1;
+      };
+
+      const idxCode = getColIdx(["ITEM_CODE", "ITEM CODE", "CODE"]);
+      const idxName = getColIdx(["ITEM_NAME", "ITEM NAME", "NAME", "ITEM"]);
+      const idxType = getColIdx(["ITEM_TYPE", "ITEM TYPE", "TYPE"]);
+      const idxCat = getColIdx(["CATEGORY_NAME", "ITEM_CATEGORY", "CATEGORY"]);
+      const idxGrp = getColIdx(["GROUP_NAME", "ITEM_GROUP", "GROUP"]);
+      const idxUom = getColIdx(["UOM", "BASE_UOM", "UNIT OF MEASURE"]);
+      const idxBarcode = getColIdx(["BARCODE", "BAR CODE"]);
+      const idxCost = getColIdx(["COST_PRICE", "STANDARD_COST", "COST"]);
+      const idxSell = getColIdx(["SELLING_PRICE", "PRICE"]);
+      const idxActive = getColIdx(["IS_ACTIVE", "STATUS", "ACTIVE"]);
+
+      if (idxCode === -1 || idxName === -1) {
+        toast.error("File must match the Export Items Excel format (missing ITEM_CODE or ITEM_NAME column).");
+        return;
+      }
+
+      const byCode = new Map();
+      const byName = new Map();
+      const byBarcode = new Map();
+      for (const it of items) {
+        if (it.item_code) byCode.set(String(it.item_code).trim().toUpperCase(), it);
+        if (it.item_name) byName.set(String(it.item_name).trim().toUpperCase(), it);
+        if (it.barcode) byBarcode.set(String(it.barcode).trim().toUpperCase(), it);
+      }
+
+      const seenNamesInFile = new Set();
+      const seenBarcodesInFile = new Set();
+      const parsed = [];
+
+      for (let i = 1; i < rowsMatrix.length; i++) {
+        const raw = rowsMatrix[i] || [];
+        if (raw.every((c) => String(c ?? "").trim() === "")) continue;
+
+        const val = (idx) => (idx >= 0 ? String(raw[idx] ?? "").trim() : "");
+        const item_code = val(idxCode);
+        const item_name = val(idxName);
+        const item_type = val(idxType);
+        const category_name = val(idxCat);
+        const group_name = val(idxGrp);
+        const uom = val(idxUom);
+        const barcode = val(idxBarcode);
+        const cost_price = idxCost >= 0 && raw[idxCost] !== "" ? Number(raw[idxCost]) : "";
+        const selling_price = idxSell >= 0 && raw[idxSell] !== "" ? Number(raw[idxSell]) : "";
+        const is_active = val(idxActive);
+
+        const errs = [];
+        const matched = item_code ? byCode.get(item_code.toUpperCase()) : null;
+        if (!item_code) {
+          errs.push("ITEM_CODE is required");
+        } else if (!matched) {
+          errs.push("Item code not found");
+        }
+
+        if (!item_name) {
+          errs.push("ITEM_NAME is required");
+        } else {
+          const normN = item_name.toUpperCase();
+          if (seenNamesInFile.has(normN)) {
+            errs.push("Duplicate ITEM_NAME in file");
+          } else {
+            seenNamesInFile.add(normN);
+            const conflict = byName.get(normN);
+            if (conflict && (!matched || Number(conflict.id) !== Number(matched.id))) {
+              errs.push(`Item name "${item_name}" already belongs to another item`);
+            }
+          }
+        }
+
+        if (barcode) {
+          const normB = barcode.toUpperCase();
+          if (seenBarcodesInFile.has(normB)) {
+            errs.push("Duplicate BARCODE in file");
+          } else {
+            seenBarcodesInFile.add(normB);
+            const bConflict = byBarcode.get(normB);
+            if (bConflict && (!matched || Number(bConflict.id) !== Number(matched.id))) {
+              errs.push(`Barcode "${barcode}" already belongs to another item`);
+            }
+          }
+        }
+
+        if (cost_price !== "" && !Number.isFinite(cost_price)) {
+          errs.push("Invalid COST_PRICE");
+        }
+        if (selling_price !== "" && !Number.isFinite(selling_price)) {
+          errs.push("Invalid SELLING_PRICE");
+        }
+
+        parsed.push({
+          index: i + 1,
+          valid: errs.length === 0,
+          errors: errs,
+          payload: {
+            _rowIndex: i + 1,
+            item_code,
+            item_name,
+            ...(idxType >= 0 ? { item_type } : {}),
+            ...(idxCat >= 0 ? { category_name } : {}),
+            ...(idxGrp >= 0 ? { group_name } : {}),
+            ...(idxUom >= 0 ? { uom } : {}),
+            ...(idxBarcode >= 0 ? { barcode } : {}),
+            ...(idxCost >= 0 ? { cost_price } : {}),
+            ...(idxSell >= 0 ? { selling_price } : {}),
+            ...(idxActive >= 0 ? { is_active } : {}),
+          },
+        });
+      }
+
+      if (!parsed.length) {
+        toast.error("No data rows found in the uploaded file.");
+        return;
+      }
+
+      setUpdatePreviewRows(parsed);
+      setUpdatePreviewOpen(true);
+    } catch (err) {
+      toast.error(err?.message || "Failed to parse Excel/CSV file for bulk update");
+    } finally {
+      if (e?.target) e.target.value = "";
+    }
+  };
+
+  const confirmBulkUpdate = async () => {
+    const validRows = updatePreviewRows.filter((r) => r.valid).map((r) => r.payload);
+    if (!validRows.length) {
+      toast.error("No valid rows to update.");
+      return;
+    }
+    try {
+      setUpdatingBulk(true);
+      const res = await api.post("/inventory/items/bulk-update", { items: validRows });
+      const { updated = 0, failed = 0, errors = [] } = res.data || {};
+      if (updated > 0) {
+        toast.success(`Updated ${updated} item record${updated === 1 ? "" : "s"} successfully`);
+      }
+      if (failed > 0) {
+        toast.error(`${failed} row(s) failed: ${errors.slice(0, 3).join("; ")}`);
+      }
+      const listRes = await api.get("/inventory/items?all=1");
+      setItems(Array.isArray(listRes.data?.items) ? listRes.data.items : []);
+      setUpdatePreviewOpen(false);
+      setUpdatePreviewRows([]);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || err?.message || "Bulk update failed");
+    } finally {
+      setUpdatingBulk(false);
+    }
+  };
+
   const exportItemsExcel = () => {
     const headers = [
       "ITEM_CODE",
@@ -1802,6 +1998,15 @@ export default function ItemsList() {
                 className="hidden"
                 accept=".xlsx,.xls,.csv"
               />
+              {canBulkUpdateItems && (
+                <input
+                  type="file"
+                  ref={bulkUpdateFileInputRef}
+                  onChange={processBulkUpdateImport}
+                  className="hidden"
+                  accept=".xlsx,.xls,.csv"
+                />
+              )}
               {/* Bulk Operations Dropdown & Popover */}
               <div className="relative">
                 <Button
@@ -1913,6 +2118,29 @@ export default function ItemsList() {
                             </div>
                           </div>
                         </button>
+
+                        {canBulkUpdateItems && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowBulkOps(false);
+                              handleBulkUpdateUpload();
+                            }}
+                            className="w-full flex items-center gap-3 p-3 text-left rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-brand-500/50 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all group active:scale-[0.99]"
+                          >
+                            <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-brand-700 dark:text-brand-300 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                              <RefreshCw className="w-4 h-4" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 group-hover:text-brand-700 dark:group-hover:text-brand-300">
+                                Bulk Update Items (Excel)
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                Update items via Export Excel (keeps Item Code)
+                              </div>
+                            </div>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </>
@@ -2392,6 +2620,117 @@ export default function ItemsList() {
                   loading={uploading}
                 >
                   {uploading ? "Uploading..." : "Upload Valid Rows"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {canBulkUpdateItems && updatePreviewOpen && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-apple-xl max-w-6xl w-full max-h-[90vh] flex flex-col border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-brand-50 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 flex items-center justify-center">
+                  <RefreshCw size={18} />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    Bulk Update Item Records Preview
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Matches existing items by ITEM_CODE (Item Code cannot be changed; Stock Level is ignored).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpdatePreviewOpen(false);
+                  setUpdatePreviewRows([]);
+                }}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 overflow-y-auto flex-1">
+              <div className="flex items-center justify-between text-sm text-slate-600 dark:text-slate-300">
+                <span>
+                  Total rows: <strong>{updatePreviewRows.length}</strong> | Valid:{" "}
+                  <strong className="text-emerald-700">
+                    {updatePreviewRows.filter((r) => r.valid).length}
+                  </strong>{" "}
+                  | Invalid:{" "}
+                  <strong className="text-rose-600">
+                    {updatePreviewRows.filter((r) => !r.valid).length}
+                  </strong>
+                </span>
+              </div>
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl max-h-96">
+                <table className="table w-full text-xs">
+                  <thead>
+                    <tr>
+                      <th>Row</th>
+                      <th>Item Code (Locked)</th>
+                      <th>Item Name</th>
+                      <th>Item Type</th>
+                      <th>Category</th>
+                      <th>Group</th>
+                      <th>UOM</th>
+                      <th>Barcode</th>
+                      <th>Cost Price</th>
+                      <th>Selling Price</th>
+                      <th>Active</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {updatePreviewRows.map((r) => (
+                      <tr key={r.index} className={r.valid ? "" : "bg-rose-50/70 dark:bg-rose-950/30"}>
+                        <td>{r.index}</td>
+                        <td className="font-mono font-semibold">{r.payload.item_code || "-"}</td>
+                        <td>{r.payload.item_name || "-"}</td>
+                        <td>{r.payload.item_type ?? "-"}</td>
+                        <td>{r.payload.category_name ?? "-"}</td>
+                        <td>{r.payload.group_name ?? "-"}</td>
+                        <td>{r.payload.uom ?? "-"}</td>
+                        <td>{r.payload.barcode ?? "-"}</td>
+                        <td>{r.payload.cost_price !== undefined && r.payload.cost_price !== "" ? r.payload.cost_price : "-"}</td>
+                        <td>{r.payload.selling_price !== undefined && r.payload.selling_price !== "" ? r.payload.selling_price : "-"}</td>
+                        <td>{r.payload.is_active ?? "-"}</td>
+                        <td>
+                          {r.valid ? (
+                            <span className="text-emerald-700 font-medium">Ready</span>
+                          ) : (
+                            <span className="text-rose-700 font-medium">{r.errors.join("; ")}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-end gap-2.5 pt-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={() => {
+                    setUpdatePreviewOpen(false);
+                    setUpdatePreviewRows([]);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="prominent"
+                  size="md"
+                  onClick={confirmBulkUpdate}
+                  loading={updatingBulk}
+                >
+                  {updatingBulk ? "Updating..." : "Update Item Records"}
                 </Button>
               </div>
             </div>

@@ -11055,6 +11055,173 @@ router.post(
 );
 
 router.post(
+  "/items/bulk-update",
+  requireAuth,
+  requireCompanyScope,
+  requireBranchScope,
+  async (req, res, next) => {
+    try {
+      const currentUserId = toNumber(req.scope?.userId ?? req.user?.sub ?? req.user?.id);
+      if (currentUserId !== 1) {
+        throw httpError(403, "FORBIDDEN", "Only user id = 1 can bulk update item records");
+      }
+      await ensureItemsTable();
+      const { companyId = null } = req.scope || {};
+      const branchId = toNumber(req.scope?.branchId) || 1;
+      const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
+      const items = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (!items.length) {
+        throw httpError(400, "VALIDATION_ERROR", "items array is required");
+      }
+
+      const [catRows, grpRows] = await Promise.all([
+        query(
+          `SELECT id, category_code, category_name FROM inv_item_categories WHERE company_id = :companyId OR company_id IS NULL`,
+          { companyId },
+        ).catch(() => []),
+        query(
+          `SELECT id, group_code, group_name FROM inv_item_groups WHERE company_id = :companyId OR company_id IS NULL`,
+          { companyId },
+        ).catch(() => []),
+      ]);
+
+      const catMap = new Map();
+      for (const c of catRows || []) {
+        if (c.category_code) catMap.set(String(c.category_code).trim().toUpperCase(), Number(c.id));
+        if (c.category_name) catMap.set(String(c.category_name).trim().toUpperCase(), Number(c.id));
+      }
+      const grpMap = new Map();
+      for (const g of grpRows || []) {
+        if (g.group_code) grpMap.set(String(g.group_code).trim().toUpperCase(), Number(g.id));
+        if (g.group_name) grpMap.set(String(g.group_name).trim().toUpperCase(), Number(g.id));
+      }
+
+      let updated = 0;
+      let failed = 0;
+      const errors = [];
+
+      for (let i = 0; i < items.length; i++) {
+        const row = items[i] || {};
+        const rowNum = row._rowIndex || i + 1;
+        const itemCode = String(row.item_code || "").trim();
+        const itemName = String(row.item_name || "").trim();
+
+        if (!itemCode) {
+          failed++;
+          errors.push(`Row ${rowNum}: ITEM_CODE is required to match an existing item.`);
+          continue;
+        }
+        if (!itemName) {
+          failed++;
+          errors.push(`Row ${rowNum} (${itemCode}): ITEM_NAME is required.`);
+          continue;
+        }
+
+        try {
+          const scopeWhere = shareItems
+            ? "company_id = :companyId"
+            : "company_id = :companyId AND branch_id = :branchId";
+          const existingRows = await query(
+            `SELECT id, branch_id, item_type, category_id, item_group_id, uom, barcode, cost_price, selling_price, is_active
+             FROM inv_items
+             WHERE ${scopeWhere} AND UPPER(TRIM(item_code)) = UPPER(:itemCode)
+             LIMIT 1`,
+            { companyId, branchId, itemCode },
+          );
+          if (!existingRows || !existingRows.length) {
+            failed++;
+            errors.push(`Row ${rowNum} (${itemCode}): Item code not found.`);
+            continue;
+          }
+
+          const existing = existingRows[0];
+          const itemBranchId = Number(existing.branch_id) || branchId;
+          const barcode = row.barcode !== undefined
+            ? (String(row.barcode || "").trim() || null)
+            : existing.barcode;
+
+          await assertUniqueInventoryRecord({
+            table: "inv_items",
+            companyId,
+            branchId: itemBranchId,
+            shareItems,
+            excludeId: existing.id,
+            checks: [
+              { column: "item_name", value: itemName, code: "DUPLICATE_ITEM_NAME", label: "Item name" },
+              ...(barcode ? [{ column: "barcode", value: barcode, code: "DUPLICATE_BARCODE", label: "Barcode" }] : []),
+            ],
+          });
+
+          const rawCat = String(row.category_name ?? row.category ?? "").trim().toUpperCase();
+          const categoryId = rawCat
+            ? (catMap.get(rawCat) ?? existing.category_id)
+            : (row.category_name === "" ? null : existing.category_id);
+
+          const rawGrp = String(row.group_name ?? row.item_group ?? "").trim().toUpperCase();
+          const itemGroupId = rawGrp
+            ? (grpMap.get(rawGrp) ?? existing.item_group_id)
+            : (row.group_name === "" ? null : existing.item_group_id);
+
+          const itemType = row.item_type !== undefined && String(row.item_type).trim() !== ""
+            ? String(row.item_type).trim()
+            : existing.item_type;
+          const uom = row.uom !== undefined && String(row.uom).trim() !== ""
+            ? String(row.uom).trim()
+            : existing.uom;
+          const costPrice = row.cost_price !== undefined && row.cost_price !== ""
+            ? (Number.isFinite(Number(row.cost_price)) ? Number(row.cost_price) : existing.cost_price)
+            : existing.cost_price;
+          const sellingPrice = row.selling_price !== undefined && row.selling_price !== ""
+            ? (Number.isFinite(Number(row.selling_price)) ? Number(row.selling_price) : existing.selling_price)
+            : existing.selling_price;
+
+          let isActive = existing.is_active;
+          if (row.is_active !== undefined && row.is_active !== "") {
+            const actStr = String(row.is_active).trim().toUpperCase();
+            isActive = actStr === "0" || actStr === "N" || actStr === "NO" || actStr === "FALSE" || actStr === "INACTIVE" ? 0 : 1;
+          }
+
+          await query(
+            `UPDATE inv_items
+             SET item_name = :itemName,
+                 item_type = :itemType,
+                 category_id = :categoryId,
+                 item_group_id = :itemGroupId,
+                 uom = :uom,
+                 barcode = :barcode,
+                 cost_price = :costPrice,
+                 selling_price = :sellingPrice,
+                 is_active = :isActive
+             WHERE id = :id AND company_id = :companyId`,
+            {
+              id: existing.id,
+              companyId,
+              itemName,
+              itemType,
+              categoryId,
+              itemGroupId,
+              uom,
+              barcode,
+              costPrice,
+              sellingPrice,
+              isActive,
+            },
+          );
+          updated++;
+        } catch (rowErr) {
+          failed++;
+          errors.push(`Row ${rowNum} (${itemCode}): ${rowErr?.message || "Update failed"}`);
+        }
+      }
+
+      res.json({ updated, failed, errors });
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+router.post(
   "/items",
   requireAuth,
   requireCompanyScope,
