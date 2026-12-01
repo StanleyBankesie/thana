@@ -35,7 +35,9 @@ export default function StockBalancesReportPage() {
     setError("");
     Promise.all([
       api.get("/inventory/warehouses"),
-      api.get("/inventory/stock-balances"),
+      api.get("/inventory/stock-balances", {
+        params: { warehouseId: warehouseId || undefined },
+      }),
       api.get("/inventory/items"),
       api.get("/inventory/unit-conversions").catch(() => ({ data: { items: [] } })),
     ])
@@ -57,7 +59,7 @@ export default function StockBalancesReportPage() {
     return () => {
       mounted = false;
     };
-  }, [pollingCounter]);
+  }, [pollingCounter, warehouseId]);
 
   const filtered = useMemo(() => {
     return items.filter((it) => {
@@ -83,7 +85,7 @@ export default function StockBalancesReportPage() {
 
   const totalStockItems = filtered.length;
   const totalStockQty = filtered.reduce((acc, it) => acc + Number(it.total_qty || 0), 0);
-  const totalReserveQty = filtered.reduce((acc, it) => acc + Number(it.reserve_qty || 0), 0);
+  const totalReserveQty = filtered.reduce((acc, it) => acc + Number(it.reserve_qty ?? it.reserved_qty ?? 0), 0);
   const totalAvailableQty = filtered.reduce((acc, it) => acc + Number(it.available_qty || 0), 0);
 
   async function exportExcel() {
@@ -296,7 +298,7 @@ export default function StockBalancesReportPage() {
                     const itConvs = unitConversions.filter((c) => String(c.item_id) === String(it.item_id));
                     const packInfo = formatPackagingBreakdown(it.available_qty, it.uom || "PCS", itConvs);
                     return (
-                      <tr key={it.id || it.item_code} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 transition-colors">
+                      <tr key={`${it.item_id || it.id || it.item_code}-${it.warehouse_id || "0"}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 transition-colors">
                         <td className="py-3 px-4 font-mono text-xs font-bold text-brand">{it.item_code}</td>
                         <td className="py-3 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200">{it.item_name}</td>
                         <td className="py-3 px-4 text-xs font-medium">
@@ -313,7 +315,7 @@ export default function StockBalancesReportPage() {
                           {Number(it.total_qty || 0).toLocaleString()} {it.uom || "PCS"}
                         </td>
                         <td className="py-3 px-4 text-xs font-mono font-semibold text-right text-amber-600 dark:text-amber-400">
-                          {Number(it.reserve_qty || 0).toLocaleString()}
+                          {Number(it.reserve_qty ?? it.reserved_qty ?? 0).toLocaleString()}
                         </td>
                         <td className="py-3 px-4 text-xs font-mono font-bold text-right text-emerald-600 dark:text-emerald-400">
                           {Number(it.available_qty || 0).toLocaleString()}

@@ -2827,10 +2827,13 @@ router.get(
       }
       const stockWhere = [
         "sb.company_id = :companyId",
-        "sb.branch_id = :branchId",
       ];
+      if (branchId && !warehouseId) {
+        stockWhere.push("(sb.branch_id = :branchId OR sb.branch_id IS NULL)");
+      }
       if (warehouseId) {
         stockWhere.push("sb.warehouse_id = :warehouseId");
+        whereItem += " AND (sb.warehouse_id = :warehouseId OR i.warehouse_id = :warehouseId)";
         params.warehouseId = warehouseId;
       }
       const rows = await query(
@@ -2839,8 +2842,12 @@ router.get(
           i.id AS item_id,
           i.item_code,
           i.item_name,
+          COALESCE(i.uom, 'PCS') AS uom,
+          COALESCE(sb.warehouse_id, i.warehouse_id) AS warehouse_id,
+          COALESCE(w.warehouse_name, 'General Warehouse') AS warehouse_name,
           COALESCE(SUM(sb.qty), 0) + COALESCE(SUM(sb.reserved_qty), 0) AS total_qty,
           COALESCE(SUM(sb.reserved_qty), 0) AS reserved_qty,
+          COALESCE(SUM(sb.reserved_qty), 0) AS reserve_qty,
           COALESCE(SUM(sb.qty), 0) AS available_qty,
           i.created_at,
           u.username AS created_by_name
@@ -2848,9 +2855,11 @@ router.get(
         LEFT JOIN inv_stock_balances sb
           ON sb.item_id = i.id
          AND ${stockWhere.join(" AND ")}
+        LEFT JOIN inv_warehouses w
+          ON w.id = COALESCE(sb.warehouse_id, i.warehouse_id)
         LEFT JOIN adm_users u ON u.id = i.created_by
          WHERE ${whereItem}
-        GROUP BY i.id, i.item_code, i.item_name
+        GROUP BY i.id, i.item_code, i.item_name, i.uom, COALESCE(sb.warehouse_id, i.warehouse_id), w.warehouse_name, i.created_at, u.username
         ORDER BY i.item_name ASC
         `,
         params,

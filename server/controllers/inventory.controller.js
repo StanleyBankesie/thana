@@ -1644,7 +1644,7 @@ export const inv_getStockBalances = async (req, res, next) => {
     }
 
     if (finalWhType === 'PRODUCTION' || finalModule === 'production') {
-      sql += " AND (pw.id IS NOT NULL OR i.is_production_item = 1 OR i.item_type IN ('RAW_MATERIAL', 'WIP', 'FINISHED_GOOD'))";
+      sql += " AND (pw.id IS NOT NULL OR i.is_production_item IN ('Y', '1') OR i.item_type IN ('RAW_MATERIAL', 'WIP', 'FINISHED_GOOD'))";
     } else if (finalWhType === 'INVENTORY') {
       sql += " AND pw.id IS NULL";
     }

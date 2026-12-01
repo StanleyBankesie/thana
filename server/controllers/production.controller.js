@@ -4702,7 +4702,7 @@ export const getProductionWarehouseStockReport = async (req, res, next) => {
     ).catch(() => []);
 
     const iWarehouses = await query(
-      `SELECT id, name as warehouse_name FROM inv_warehouses WHERE company_id = :companyId OR company_id IS NULL`,
+      `SELECT id, warehouse_name FROM inv_warehouses WHERE company_id = :companyId OR company_id IS NULL`,
       { companyId }
     ).catch(() => []);
 
@@ -4803,6 +4803,37 @@ export const getProductionWarehouseStockReport = async (req, res, next) => {
           total_received: Number(sb.qty || 0),
           total_utilized: 0,
           available_qty: Number(sb.qty || 0)
+        });
+      }
+    });
+
+    // Also include items assigned directly to the warehouse (inv_items.warehouse_id)
+    // so newly created items under a warehouse are visible even before stock movements.
+    const itemWhRows = await query(
+      `SELECT i.id AS item_id, i.warehouse_id, i.item_code, i.item_name, COALESCE(i.uom, 'PCS') AS uom
+       FROM inv_items i
+       WHERE (i.company_id = :companyId OR i.company_id IS NULL)
+         AND i.warehouse_id IS NOT NULL
+         ${warehouse_id ? "AND i.warehouse_id = :warehouse_id" : ""}
+         ${search ? "AND (i.item_code LIKE :search OR i.item_name LIKE :search)" : ""}`,
+      { companyId, warehouse_id, search: search ? `%${search}%` : undefined }
+    ).catch(() => []);
+
+    (itemWhRows || []).forEach(it => {
+      const key = `${it.warehouse_id}_${it.item_id}`;
+      if (!resultMap.has(key)) {
+        const whIdStr = String(it.warehouse_id);
+        const whName = whMap.get(whIdStr) || `Warehouse #${it.warehouse_id}`;
+        resultMap.set(key, {
+          warehouse_id: it.warehouse_id,
+          warehouse_name: whName,
+          item_id: it.item_id,
+          item_code: it.item_code,
+          item_name: it.item_name,
+          uom: it.uom,
+          total_received: 0,
+          total_utilized: 0,
+          available_qty: 0
         });
       }
     });

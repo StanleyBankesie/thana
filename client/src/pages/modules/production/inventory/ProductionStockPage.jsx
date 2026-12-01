@@ -37,6 +37,7 @@ export default function ProductionStockPage() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedWarehouseTab, setSelectedWarehouseTab] = useState("ALL"); // ALL, RAW, WIP, FG, QA
+  const [warehouseFilter, setWarehouseFilter] = useState("ALL");
   const [itemTypeFilter, setItemTypeFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
@@ -113,6 +114,11 @@ export default function ProductionStockPage() {
         if (!whCode.includes("QA") && !whName.includes("QUARANTINE") && !whName.includes("TESTING")) return false;
       }
 
+      // Specific Warehouse Filter
+      if (warehouseFilter !== "ALL" && String(item.warehouse_id) !== String(warehouseFilter)) {
+        return false;
+      }
+
       // Item Type Dropdown
       if (itemTypeFilter !== "ALL" && item.item_type !== itemTypeFilter) {
         return false;
@@ -137,7 +143,7 @@ export default function ProductionStockPage() {
 
       return true;
     });
-  }, [items, selectedWarehouseTab, itemTypeFilter, statusFilter, searchTerm]);
+  }, [items, selectedWarehouseTab, warehouseFilter, itemTypeFilter, statusFilter, searchTerm]);
 
   const { sorted: sortedItems, sortKey, sortDir, toggle } = useSort(filteredItems, "updated_at", "desc");
 
@@ -337,7 +343,7 @@ export default function ProductionStockPage() {
         </div>
 
         {/* Filter Inputs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="relative">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
             <input
@@ -348,6 +354,19 @@ export default function ProductionStockPage() {
               className="input pl-10 w-full text-xs font-medium"
             />
           </div>
+
+          <select
+            value={warehouseFilter}
+            onChange={(e) => setWarehouseFilter(e.target.value)}
+            className="input text-xs font-semibold"
+          >
+            <option value="ALL">All Warehouses</option>
+            {warehouses.map((wh) => (
+              <option key={wh.id} value={wh.id}>
+                {wh.warehouse_name || wh.name || wh.code}
+              </option>
+            ))}
+          </select>
 
           <select
             value={itemTypeFilter}
