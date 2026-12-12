@@ -14,7 +14,7 @@ if (!DEV_MODE) {
       (async () => {
         const cache = await caches.open(ASSET_CACHE);
         await cache.addAll([
-        "/assets/index-Chkd2KO3.js"
+        "/assets/index-D3NKF5jj.js"
 ]);
       })(),
     );

@@ -891,7 +891,6 @@ export const PermissionProvider = ({ children }) => {
 
     if (isSuper) return true;
     if (!isModuleEnabled(mk)) return false;
-    if (mk === "pos") return true;
 
     let isExclusive = false;
     const moduleInfo = MODULES_REGISTRY[mk];
@@ -1105,13 +1104,6 @@ export const PermissionProvider = ({ children }) => {
     const mk = String(parts[0] || "");
     const seg = String(parts[1] || "");
 
-    // POS module encompasses counter sales, inventory, direct purchase, and cash desk finance vouchers
-    if (mk === "pos") {
-      if (isModuleEnabled("pos")) {
-        return true;
-      }
-    }
-
     // If accessing a module dashboard route (e.g. /sales/dashboard or /purchase/dashboard)
     if (mk && (seg === "dashboard" || seg === "dashboards")) {
       return canViewDashboardElement(mk, "dashboard", "dashboard") !== false &&
@@ -1119,6 +1111,29 @@ export const PermissionProvider = ({ children }) => {
     }
 
     const moduleInfo = MODULES_REGISTRY[mk] || {};
+
+    if (mk === "pos") {
+      if (!isModuleEnabled(mk)) return false;
+      if (parts.length === 1) return true;
+
+      const normalizedPath = `/${parts.join("/")}`;
+      const matchedFeature = (moduleInfo.features || [])
+        .flatMap((feature) =>
+          [feature.path, ...(Array.isArray(feature.aliases) ? feature.aliases : [])]
+            .filter(Boolean)
+            .map((featurePath) => ({ feature, featurePath })),
+        )
+        .filter(
+          ({ featurePath }) =>
+            normalizedPath === featurePath ||
+            normalizedPath.startsWith(`${featurePath}/`),
+        )
+        .sort((a, b) => b.featurePath.length - a.featurePath.length)[0]?.feature;
+
+      return matchedFeature
+        ? canAccessFeatureKey(mk, matchedFeature.key)
+        : false;
+    }
 
     let isExclusive = false;
     let exclusiveFeatureKey = null;

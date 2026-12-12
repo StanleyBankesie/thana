@@ -230,13 +230,48 @@ export default function PosSalesEntry() {
   const isShowAvailableQty = generalSettings.showAvailableQty !== false;
   const [purchaseRewardCampaigns, setPurchaseRewardCampaigns] = useState([]);
   useEffect(() => {
+    let mounted = true;
     try {
       const raw = localStorage.getItem("pos_general_settings");
       if (raw) {
         const parsed = JSON.parse(raw);
-        setGeneralSettings(parsed || {});
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          setGeneralSettings((previous) => ({ ...previous, ...parsed }));
+        }
       }
     } catch {}
+
+    api
+      .get("/pos/general-settings")
+      .then((res) => {
+        const settings = res.data?.settings;
+        if (
+          !mounted ||
+          !settings ||
+          typeof settings !== "object" ||
+          Array.isArray(settings)
+        ) {
+          return;
+        }
+        setGeneralSettings((previous) => ({ ...previous, ...settings }));
+        try {
+          const raw = localStorage.getItem("pos_general_settings");
+          const cached = raw ? JSON.parse(raw) : {};
+          const cachedSettings =
+            cached && typeof cached === "object" && !Array.isArray(cached)
+              ? cached
+              : {};
+          localStorage.setItem(
+            "pos_general_settings",
+            JSON.stringify({ ...cachedSettings, ...settings }),
+          );
+        } catch {}
+      })
+      .catch(() => {});
+
+    return () => {
+      mounted = false;
+    };
   }, []);
   const filtered = useMemo(() => {
     const q = String(search || "").trim();
