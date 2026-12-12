@@ -12,6 +12,12 @@ import { Package, Layers, ShieldAlert, CheckCircle2, Download, Printer, RefreshC
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import { formatPackagingBreakdown } from "@/utils/uomConversion.js";
+import {
+  fetchReportHeader,
+  applyPdfHeader,
+  applyPdfFooter,
+  buildExcelHeaderRows,
+} from "@/utils/pdfUtils.js";
 
 export default function StockBalancesReportPage() {
   const [pollingCounter, setPollingCounter] = React.useState(0);

@@ -8,6 +8,9 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, Download, RefreshCw, Search, TrendingUp, Receipt, FolderOpen } from "lucide-react";
 import { api } from "../../../../api/client.js";
 import { toast } from "react-toastify";
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 
 const statusStyles = {
   DRAFT: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
@@ -80,7 +83,7 @@ export default function ProjectIncomeReport() {
       Number(v.amount || 0).toFixed(2), v.status
     ]);
     const doc = new jsPDF();
-    doc.autoTable({
+    autoTable(doc, {
       head: [headers],
       body: rows,
       theme: 'grid',

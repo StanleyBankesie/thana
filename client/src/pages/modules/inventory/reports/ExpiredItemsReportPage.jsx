@@ -29,7 +29,7 @@ import {
 import { toast } from "react-toastify";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
-import "jspdf-autotable";
+import autoTable from "jspdf-autotable";
 import { fetchReportHeader, buildExcelHeaderRows } from "@/utils/pdfUtils.js";
 
 export default function ExpiredItemsReportPage() {
@@ -202,7 +202,7 @@ export default function ExpiredItemsReportPage() {
         "Expiry Status": r.expiry_status,
       }));
 
-      const ws = XLSX.utils.aoa_to_sheet(headerRows);
+      const ws = XLSX.utils.aoa_to_sheet(headerRows.map((r) => [r.Section]));
       XLSX.utils.sheet_add_json(ws, exportRows, {
         origin: `A${headerRows.length + 2}`,
       });
@@ -248,7 +248,7 @@ export default function ExpiredItemsReportPage() {
           : `${r.days_until_expiry}d left`,
       ]);
 
-      doc.autoTable({
+      autoTable(doc, {
         startY: 32,
         head: [
           [

@@ -12,7 +12,7 @@ import { useViewMode } from "@/hooks/useViewMode";
 import ViewToggle from "@/components/ViewToggle";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
-import "jspdf-autotable";
+import autoTable from "jspdf-autotable";
 import { Download, Printer } from "lucide-react";
 
 export default function TimesheetReport() {
@@ -77,7 +77,7 @@ export default function TimesheetReport() {
       const keys = Object.keys(rows[0]).filter(k => typeof rows[0][k] !== 'object');
       const tableColumn = keys;
       const tableRows = rows.map(row => keys.map(k => row[k] ? String(row[k]) : ''));
-      doc.autoTable({ head: [tableColumn], body: tableRows });
+      autoTable(doc, { head: [tableColumn], body: tableRows });
     }
     doc.save("Report.pdf");
   }

@@ -7,7 +7,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import * as XLSX from "xlsx";
 import { jsPDF } from "jspdf";
-import "jspdf-autotable";
+import autoTable from "jspdf-autotable";
 import { api } from "../../../../api/client.js";
 import { toast } from "react-toastify";
 import { Guard } from "../../../../hooks/usePermissions.jsx";
@@ -588,7 +588,7 @@ export default function HRReports() {
         );
       }
 
-      doc.autoTable({
+      autoTable(doc, {
         head,
         body,
         startY: 65,

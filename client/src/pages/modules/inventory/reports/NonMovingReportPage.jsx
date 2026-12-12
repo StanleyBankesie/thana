@@ -12,6 +12,7 @@ import { Link } from "react-router-dom";
 import { api } from "api/client";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 
 /**
  *  component
@@ -74,7 +75,7 @@ export default function NonMovingReportPage() {
     const data = rows.map(r => headers.map(h => String(r[h] || "")));
     
     try {
-      doc.autoTable({
+      autoTable(doc, {
         startY: 30,
         head: [headers],
         body: data,

@@ -6,7 +6,7 @@
 import React, { useEffect, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import jsPDF from "jspdf";
-import "jspdf-autotable";
+import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import useSort from "@/hooks/useSort.js";
 import SortableHeader from "@/components/SortableHeader.jsx";
@@ -103,7 +103,7 @@ export default function MaterialReturnReportPage() {
     const data = rows.map(r => headers.map(h => String(r[h] || "")));
     
     try {
-      doc.autoTable({
+      autoTable(doc, {
         startY: 30,
         head: [headers],
         body: data,

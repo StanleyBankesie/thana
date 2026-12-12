@@ -7,6 +7,11 @@ import React, { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { api } from "api/client";
 import { Link } from "react-router-dom";
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import useSort from "@/hooks/useSort.js";
+import SortableHeader from "@/components/SortableHeader.jsx";
+import { autosizeWorksheetColumns } from "@/utils/xlsxUtils.js";
 import {
   fetchReportHeader,
   applyPdfHeader,

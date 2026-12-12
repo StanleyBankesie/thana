@@ -9,7 +9,7 @@ import { api } from "../../../../api/client.js";
 import { toast } from "react-toastify";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
-import "jspdf-autotable";
+import autoTable from "jspdf-autotable";
 import { Download, Printer } from "lucide-react";
 function diffDays(a, b) {
   const one = new Date(a);
@@ -240,7 +240,7 @@ export default function RosterManagement() {
               const keys = ["employee_name", "date", "day", "type", "label", "hours"];
               const tableColumn = ["Employee", "Date", "Day", "Assignment", "Hours"];
               const tableRows = roster.map(r => [r.employee_name, r.date, r.day, r.label, String(r.hours)]);
-              doc.autoTable({ head: [tableColumn], body: tableRows });
+              autoTable(doc, { head: [tableColumn], body: tableRows });
               doc.save("RosterManagement.pdf");
             }}
             className="btn-secondary text-sm flex items-center gap-2"

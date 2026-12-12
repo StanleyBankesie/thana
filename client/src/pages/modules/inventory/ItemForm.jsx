@@ -254,6 +254,11 @@ export default function ItemForm({
   const id = isModal ? modalItemId || "new" : params.id;
   const isNew = id === "new";
   const isPos = location.pathname.startsWith("/pos");
+  const itemsBaseRoute = isPos
+    ? (location.pathname.includes("/inventory/items")
+      ? "/pos/inventory/items"
+      : "/pos/items")
+    : "/inventory/items";
   const returnTo = location.state?.from || (isPos ? "/pos/items" : "/inventory/items");
 
   const [loading, setLoading] = useState(false);
@@ -1179,8 +1184,8 @@ export default function ItemForm({
       {!isModal && (
         <div className="space-y-2">
           <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
-            <Link to="/inventory" className="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">
-              Inventory
+            <Link to={isPos ? "/pos" : "/inventory"} className="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">
+              {isPos ? "Point of Sale" : "Inventory"}
             </Link>
             <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
             <Link to={returnTo} className="hover:text-slate-900 dark:hover:text-slate-100 transition-colors">
@@ -1230,7 +1235,7 @@ export default function ItemForm({
                 <span>Back</span>
               </Link>
               {isViewMode && (
-                <Link to={`/inventory/items/${id}`} className="btn-primary h-9 px-4 flex items-center justify-center gap-1.5 text-xs font-medium">
+                <Link to={`${itemsBaseRoute}/${id}`} className="btn-primary h-9 px-4 flex items-center justify-center gap-1.5 text-xs font-medium">
                   <Edit3 className="w-3.5 h-3.5" />
                   <span>Edit Item</span>
                 </Link>

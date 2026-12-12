@@ -851,12 +851,10 @@ export default function PosHome() {
           <Route path="/direct-purchase/:id" element={<DirectPurchase />} />
 
           {/* Store Inventory Operations */}
-          <Route path="/inventory/items" element={<ItemsList />} />
-          <Route path="/inventory/items/new" element={<ItemForm />} />
-          <Route path="/inventory/items/:id" element={<ItemForm />} />
-          <Route path="/items" element={<ItemsList />} />
-          <Route path="/items/new" element={<ItemForm />} />
-          <Route path="/items/:id" element={<ItemForm />} />
+          <Route path="inventory/items" element={<ItemsList />} />
+          <Route path="inventory/items/:id" element={<ItemForm />} />
+          <Route path="items" element={<ItemsList />} />
+          <Route path="items/:id" element={<ItemForm />} />
           <Route path="/stock-transfers" element={<StockTransferList />} />
           <Route path="/stock-transfers/new" element={<StockTransferForm />} />
           <Route path="/stock-transfers/:id" element={<StockTransferForm />} />
