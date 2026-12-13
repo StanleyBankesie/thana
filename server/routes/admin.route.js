@@ -390,22 +390,6 @@ async function ensureUserColumns() {
     );
   }
 
-  // Ensure user ID 1 cannot be deleted
-  try {
-    await query(`DROP TRIGGER IF EXISTS trg_prevent_delete_user_1`);
-    await query(`
-      CREATE TRIGGER trg_prevent_delete_user_1
-      BEFORE DELETE ON adm_users
-      FOR EACH ROW
-      BEGIN
-        IF OLD.id = 1 THEN
-          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot delete super admin user id 1';
-        END IF;
-      END;
-    `);
-  } catch (err) {
-    console.error("Failed to create trigger for user 1 deletion prevention:", err.message);
-  }
 }
 
 /**

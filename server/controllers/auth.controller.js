@@ -693,7 +693,7 @@ export const resetPasswordWithOtp = async (req, res, next) => {
     const saltRounds = 10;
     const hash = await bcrypt.hash(value.new_password, saltRounds);
     await query(
-      `UPDATE adm_users SET password_hash = :hash WHERE id = :userId`,
+      `UPDATE adm_users SET password_hash = :hash, status = 'Y' WHERE id = :userId`,
       { hash, userId: user.id },
     );
     await query(`UPDATE adm_password_resets SET used = 1 WHERE id = :id`, {

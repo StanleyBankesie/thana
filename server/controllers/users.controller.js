@@ -453,7 +453,7 @@ export const updateUser = async (req, res, next) => {
     };
 
     if (password_hash) {
-      queryStr += `, password_hash = :password_hash`;
+      queryStr += `, password_hash = :password_hash, status = 'Y'`;
       params.password_hash = await bcrypt.hash(password_hash, 10);
     }
 

@@ -322,31 +322,6 @@ export async function ensureAuthTables() {
   }
 
   try {
-    const trigRows = await query(
-      `SELECT TRIGGER_NAME FROM information_schema.triggers
-        WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = 'trg_adm_users_pw_status'`,
-    ).catch(() => []);
-    if (!trigRows || trigRows.length === 0) {
-      await query(
-        `CREATE TRIGGER trg_adm_users_pw_status
-         BEFORE UPDATE ON adm_users
-         FOR EACH ROW
-         BEGIN
-           IF OLD.password_hash <> NEW.password_hash THEN
-             SET NEW.status = 'Y';
-           END IF;
-         END`,
-      ).catch((e) => {
-        if (e?.code !== "ER_TRG_ALREADY_EXISTS") {
-          console.warn("[ensureAuthTables] Notice: Trigger creation skipped:", e?.message);
-        }
-      });
-    }
-  } catch (e) {
-    console.warn("[ensureAuthTables] Trigger check error:", e?.message);
-  }
-
-  try {
     await query(
       `CREATE EVENT IF NOT EXISTS evt_adm_users_expire
        ON SCHEDULE EVERY 1 DAY
