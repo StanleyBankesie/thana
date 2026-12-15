@@ -272,6 +272,15 @@ export default function LicenseManagement() {
   };
 
   const toggleModule = (code) => {
+    if (code.startsWith("card:")) {
+      setSelectedModules((prev) =>
+        prev.includes(code)
+          ? prev.filter((module) => module !== code)
+          : [...prev, code],
+      );
+      return;
+    }
+
     if (selectedModules.includes(code)) {
       setSelectedModules(
         selectedModules.filter((m) => m !== code && !m.startsWith(`page:${code}:`))

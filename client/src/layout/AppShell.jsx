@@ -244,6 +244,38 @@ function isModuleHomeOrSection(pathname, search = "") {
 
 const BACKGROUND_GET_CONFIG = { __background: true };
 
+function canViewCompaniesList(user, permissions, loading) {
+  if (loading) return false;
+
+  const userId = Number(user?.id || user?.sub || 0);
+  const roleId = Number(user?.roleId || user?.role_id || 0);
+  const roleName = String(user?.role || user?.role_name || "").toLowerCase();
+  if (
+    userId === 1 ||
+    roleId === 1 ||
+    user?.isSuperAdmin ||
+    user?.is_super_admin ||
+    ["admin", "superadmin", "super_admin"].includes(roleName) ||
+    (Array.isArray(user?.permissions) && user.permissions.includes("*"))
+  ) {
+    return true;
+  }
+
+  return (
+    Array.isArray(permissions) &&
+    permissions.some((permission) => {
+      const moduleKey = String(permission?.module_key || "")
+        .trim()
+        .toLowerCase();
+      const canView =
+        permission?.can_view === true ||
+        permission?.can_view === 1 ||
+        permission?.can_view === "1";
+      return canView && (moduleKey === "administration" || moduleKey === "*");
+    })
+  );
+}
+
 function scheduleDeferredTask(task, delayMs = 200) {
   let settled = false;
   let timeoutId = null;
@@ -312,6 +344,11 @@ export default function AppShell() {
   } = perm;
 
   const isSuperAdminUser = Number(user?.id) === 1 || Number(user?.sub) === 1;
+  const canLoadCompanies = canViewCompaniesList(
+    user,
+    perm.permissions,
+    perm.loading,
+  );
 
   const assignedSections = useMemo(() => {
     if (isSuperAdminUser) return [];
@@ -1185,6 +1222,11 @@ export default function AppShell() {
     };
   }, [scope?.branchId]);
   useEffect(() => {
+    if (!canLoadCompanies) {
+      setCompanies([]);
+      return undefined;
+    }
+
     let mounted = true;
     async function loadCompanies() {
       try {
@@ -1200,7 +1242,7 @@ export default function AppShell() {
       mounted = false;
       cancelLoad();
     };
-  }, []);
+  }, [canLoadCompanies, user?.id, user?.sub]);
   const currentBranchName = useMemo(() => {
     const targetId = Number(scope?.branchId ?? selectedBranchId);
     let found = null;

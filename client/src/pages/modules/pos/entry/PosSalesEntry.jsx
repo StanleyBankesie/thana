@@ -1654,6 +1654,32 @@ export default function PosSalesEntry() {
     });
   };
 
+  function decreaseAvailableQuantities(lines) {
+    const soldQuantities = new Map();
+    for (const line of Array.isArray(lines) ? lines : []) {
+      const itemId = String(line?.item_id ?? "");
+      const quantity = Number(line?.quantity ?? line?.qty ?? 0);
+      if (!itemId || !Number.isFinite(quantity) || quantity <= 0) continue;
+      soldQuantities.set(
+        itemId,
+        (soldQuantities.get(itemId) || 0) + quantity,
+      );
+    }
+
+    const updateQuantities = (items) =>
+      items.map((item) => {
+        const quantity = soldQuantities.get(String(item.id));
+        if (quantity === undefined) return item;
+        return {
+          ...item,
+          availQty: Math.max(0, Number(item.availQty || 0) - quantity),
+        };
+      });
+
+    setProducts(updateQuantities);
+    setSelectedItems(updateQuantities);
+  }
+
   async function handleHold() {
     if (!cart.length || saving) return;
     setSaving(true);
@@ -2007,36 +2033,7 @@ export default function PosSalesEntry() {
       const res = await api.post("/pos/sales", payload, {
         headers: { "x-skip-offline-queue": "1" },
       });
-      setProducts((prev) =>
-        prev.map((p) => {
-          const sold = saleCart.find((c) => c.id === p.id);
-          if (sold) {
-            return {
-              ...p,
-              availQty: Math.max(
-                0,
-                Number(p.availQty || 0) - Number(sold.quantity || 0),
-              ),
-            };
-          }
-          return p;
-        }),
-      );
-      setSelectedItems((prev) =>
-        prev.map((p) => {
-          const sold = saleCart.find((c) => c.id === p.id);
-          if (sold) {
-            return {
-              ...p,
-              availQty: Math.max(
-                0,
-                Number(p.availQty || 0) - Number(sold.quantity || 0),
-              ),
-            };
-          }
-          return p;
-        }),
-      );
+      decreaseAvailableQuantities(lines);
       const rcp = String(res.data?.receipt_no || "");
       setReceiptNo(rcp);
       setSaleTimestamp(new Date());
@@ -2073,35 +2070,8 @@ export default function PosSalesEntry() {
           localStorage.setItem("omnisuite.pos.offlineSeq", String(offSeq));
         } catch {}
         const offReceipt = `POS-${String(offSeq).padStart(6, "0")}-OFF`;
-        setProducts((prev) =>
-          prev.map((p) => {
-            const sold = saleCart.find((c) => c.id === p.id);
-            if (sold) {
-              return {
-                ...p,
-                availQty: Math.max(
-                  0,
-                  Number(p.availQty || 0) - Number(sold.quantity || 0),
-                ),
-              };
-            }
-            return p;
-          }),
-        );
-        setSelectedItems((prev) =>
-          prev.map((p) => {
-            const sold = saleCart.find((c) => c.id === p.id);
-            if (sold) {
-              return {
-                ...p,
-                availQty: Math.max(
-                  0,
-                  Number(p.availQty || 0) - Number(sold.quantity || 0),
-                ),
-              };
-            }
-            return p;
-          }),
+        decreaseAvailableQuantities(
+          payload?.lines || getEffectiveSaleLines(saleCart),
         );
         await saveLocalSale({
           id: localId,

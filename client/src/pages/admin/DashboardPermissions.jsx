@@ -500,7 +500,11 @@ export default function DashboardPermissions() {
                     };
                     cards = cards.filter((c) => {
                       const mod = c.moduleGroup;
+                      const isCardLicensed = getAllCardAliases(c.key).some(
+                        (alias) => licensedModules.includes(`card:${alias}`),
+                      );
                       const isAllowedByLic =
+                        isCardLicensed ||
                         licensedModules.includes(mod) ||
                         licensedModules.includes(shortToCanonical[mod] || mod) ||
                         licensedModules.includes(canonicalToShort[mod] || mod) ||
