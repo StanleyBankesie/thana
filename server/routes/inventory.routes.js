@@ -1781,7 +1781,7 @@ router.get(
       }
 
       const shareItems = await isBranchSharingEnabled(companyId, "BRANCH_SHARE_ITEMS");
-      const shouldFilterByBranch = Boolean(branchFilterStr) && !shareItems;
+      const shouldFilterByBranch = Boolean(branchFilterStr) && !shareItems && !warehouseId;
 
       let sbWhere = "WHERE company_id = :companyId";
       if (warehouseId) {

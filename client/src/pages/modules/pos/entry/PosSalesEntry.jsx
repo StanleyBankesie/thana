@@ -845,10 +845,14 @@ export default function PosSalesEntry() {
     let mounted = true;
     setItemsLoading(true);
     setItemsError("");
-    const branchKey = effectiveBranchId ? String(effectiveBranchId) : "global";
-    const cacheKey = `omnisuite.pos.products.${branchKey}`;
+    const cacheScopeKey = terminalWarehouseId
+      ? `wh_${terminalWarehouseId}`
+      : effectiveBranchId
+        ? String(effectiveBranchId)
+        : "global";
+    const cacheKey = `omnisuite.pos.products.${cacheScopeKey}`;
 
-    // Seed from branch cache immediately if branch changed
+    // Seed from cache immediately if scope changed
     try {
       const branchCached = localStorage.getItem(cacheKey);
       if (branchCached) {
@@ -858,8 +862,11 @@ export default function PosSalesEntry() {
 
     const params = {
       sales_entry: 1,
-      ...(effectiveBranchId ? { branch_id: effectiveBranchId } : {}),
-      ...(terminalWarehouseId ? { warehouse_id: terminalWarehouseId } : {}),
+      ...(terminalWarehouseId
+        ? { warehouse_id: terminalWarehouseId }
+        : effectiveBranchId
+          ? { branch_id: effectiveBranchId }
+          : {}),
     };
     api
       .get("/inventory/items", { params })
