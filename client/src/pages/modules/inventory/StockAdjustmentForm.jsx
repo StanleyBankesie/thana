@@ -33,6 +33,7 @@ export default function StockAdjustmentForm() {
   const isNew = !id || id === "new";
   const [searchParams] = useSearchParams();
   const mode = (searchParams.get("mode") || "").toLowerCase();
+  const warehouseParam = (searchParams.get("warehouse_id") || "").trim();
   const isView = !isNew && mode === "view";
   const location = useLocation();
   const isPos = location.pathname.startsWith("/pos");
@@ -147,6 +148,12 @@ export default function StockAdjustmentForm() {
         },
       ]);
       setItemQueries({ [id]: "" });
+      if (warehouseParam) {
+        setFormData((prev) => ({
+          ...prev,
+          warehouseId: warehouseParam,
+        }));
+      }
       return;
     }
 
@@ -211,7 +218,7 @@ export default function StockAdjustmentForm() {
     return () => {
       mounted = false;
     };
-  }, [id, isNew]);
+  }, [id, isNew, warehouseParam]);
 
   const normalizedDetails = useMemo(() => {
     return items
@@ -522,6 +529,7 @@ export default function StockAdjustmentForm() {
                     <select required
                       className="input"
                       value={formData.warehouseId}
+                      disabled={isPos && !!warehouseParam}
                       onChange={(e) =>
                         setFormData({
                           ...formData,

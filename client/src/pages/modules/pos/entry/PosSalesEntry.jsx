@@ -2514,6 +2514,16 @@ export default function PosSalesEntry() {
                 )}
               </div>
               <div className="flex items-center gap-2">
+                {terminalWarehouseId &&
+                  canAccessPath("/pos/stock-adjustments/new") && (
+                  <Link
+                    to={`/pos/stock-adjustments/new?warehouse_id=${encodeURIComponent(terminalWarehouseId)}`}
+                    className="btn btn-light"
+                    title="Adjust stock for the warehouse assigned to this terminal"
+                  >
+                    Stock Adjustment
+                  </Link>
+                  )}
                 <div className="w-48">
                   <FilterableSelect
                     value={selectedCustomerId}

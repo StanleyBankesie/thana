@@ -66,7 +66,7 @@ const StockAdjustmentList = React.lazy(() =>
   import("../inventory/StockAdjustmentList.jsx"),
 );
 const StockAdjustmentForm = React.lazy(() =>
-  import("../inventory/StockAdjustmentForm.jsx"),
+  import("./StockAdjustmentForm.jsx"),
 );
 const StockReorderPage = React.lazy(() =>
   import("../inventory/StockReorderPage.jsx"),
