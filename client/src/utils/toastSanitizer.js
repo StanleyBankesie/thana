@@ -22,26 +22,31 @@ export function isNetworkOrUnreachable(errorOrText) {
     if (errorOrText.isOffline === true || errorOrText.offline === true) {
       return true;
     }
+    const code = String(errorOrText.code || "").toUpperCase();
+    const msg = String(errorOrText.message || "");
+    if (
+      code === "ECONNABORTED" ||
+      code === "ETIMEDOUT" ||
+      /timeout\s+of/i.test(msg)
+    ) {
+      return false;
+    }
     if (!errorOrText.response && (errorOrText.isAxiosError || errorOrText.config)) {
       return true;
     }
     const status = Number(errorOrText.response?.status) || 0;
-    if (status === 0 || status === 502 || status === 503 || status === 504) {
+    if (status === 0) {
       return true;
     }
-    const code = String(errorOrText.code || "").toUpperCase();
     if (
       code === "ERR_NETWORK" ||
       code === "ECONNREFUSED" ||
       code === "ENOTFOUND" ||
-      code === "ETIMEDOUT" ||
-      code === "ECONNABORTED" ||
       code === "EHOSTUNREACH" ||
       code === "ENETUNREACH"
     ) {
       return true;
     }
-    const msg = String(errorOrText.message || "");
     if (
       /network\s*error/i.test(msg) ||
       /failed\s*to\s*fetch/i.test(msg) ||
@@ -49,18 +54,6 @@ export function isNetworkOrUnreachable(errorOrText) {
       /connection\s*refused/i.test(msg)
     ) {
       return true;
-    }
-    const data = errorOrText.response?.data;
-    if (typeof data === "string") {
-      if (
-        /502\s*bad\s*gateway/i.test(data) ||
-        /503\s*service\s*unavailable/i.test(data) ||
-        /504\s*gateway\s*time-?out/i.test(data) ||
-        /web\s*server\s*is\s*down/i.test(data) ||
-        /backend\s*connection\s*failed/i.test(data)
-      ) {
-        return true;
-      }
     }
     return false;
   }
@@ -73,13 +66,50 @@ export function isNetworkOrUnreachable(errorOrText) {
     /err_network/i.test(str) ||
     /econnrefused/i.test(str) ||
     /enotfound/i.test(str) ||
-    /connection\s*refused/i.test(str) ||
+    /connection\s*refused/i.test(str)
+  );
+}
+
+function getServerOrTimeoutMessage(errorOrText) {
+  if (!errorOrText) return null;
+  if (typeof errorOrText === "object") {
+    const code = String(errorOrText.code || "").toUpperCase();
+    const msg = String(errorOrText.message || "");
+    if (
+      code === "ECONNABORTED" ||
+      code === "ETIMEDOUT" ||
+      /timeout\s+of/i.test(msg)
+    ) {
+      return "Request timed out. The server is taking too long to respond.";
+    }
+    const status = Number(errorOrText.response?.status) || 0;
+    if (status === 502 || status === 503 || status === 504) {
+      return "Server is temporarily unavailable. Please try again shortly.";
+    }
+    const data = errorOrText.response?.data;
+    if (
+      typeof data === "string" &&
+      (/502\s*bad\s*gateway/i.test(data) ||
+        /503\s*service\s*unavailable/i.test(data) ||
+        /504\s*gateway\s*time-?out/i.test(data) ||
+        /web\s*server\s*is\s*down/i.test(data) ||
+        /backend\s*connection\s*failed/i.test(data))
+    ) {
+      return "Server is temporarily unavailable. Please try again shortly.";
+    }
+    return null;
+  }
+  const str = String(errorOrText);
+  if (
     /502\s*bad\s*gateway/i.test(str) ||
     /503\s*service\s*unavailable/i.test(str) ||
     /504\s*gateway\s*time-?out/i.test(str) ||
     /web\s*server\s*is\s*down/i.test(str) ||
     /server\s*(?:is\s*)?(?:down|unreachable)/i.test(str)
-  );
+  ) {
+    return "Server is temporarily unavailable. Please try again shortly.";
+  }
+  return null;
 }
 
 /**
@@ -108,6 +138,11 @@ export function sanitizeToastContent(content) {
       return "No internet access";
     }
 
+    const serverOrTimeout = getServerOrTimeoutMessage(content);
+    if (serverOrTimeout) {
+      return serverOrTimeout;
+    }
+
     const candidate =
       content.response?.data?.message ||
       content.response?.data?.error ||
@@ -127,6 +162,11 @@ export function sanitizeToastContent(content) {
   // Check network / unreachable patterns
   if (isNetworkOrUnreachable(text)) {
     return "No internet access";
+  }
+
+  const serverOrTimeoutText = getServerOrTimeoutMessage(text);
+  if (serverOrTimeoutText) {
+    return serverOrTimeoutText;
   }
 
   // Check for "Internal server error"

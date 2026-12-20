@@ -69,15 +69,13 @@ export default function LoginPage() {
   useEffect(() => {
     async function fetchUpcomingEvents() {
       try {
-        let baseURL = "";
-        if (api.defaults && api.defaults.baseURL) {
-          baseURL = api.defaults.baseURL;
-        } else {
-          baseURL = "/api";
+        const res = await api.get("/public/upcoming-events", {
+          __background: true,
+          __skipNetworkRetry: true,
+        });
+        if (res?.data) {
+          setUpcomingEvents(res.data);
         }
-        const res = await fetch(baseURL + "/public/upcoming-events");
-        const data = await res.json();
-        setUpcomingEvents(data);
       } catch (err) {
         // ignore
       }

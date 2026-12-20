@@ -3,7 +3,6 @@
  * @description Database connection pool management and query utilities.
  */
 import mysql from "mysql2/promise";
-import fs from "fs";
 import "../utils/loadServerEnv.js";
 
 // Environment Variable Utility
@@ -60,33 +59,6 @@ function previewSql(sql) {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 180);
-}
-
-function postDebugEvent(hypothesisId, location, msg, data = {}) {
-  try {
-    let debugServerUrl = "http://127.0.0.1:7777/event";
-    let sessionId = "login-db-timeout";
-    try {
-      const envText = fs.readFileSync(".dbg/login-db-timeout.env", "utf8");
-      debugServerUrl =
-        envText.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || debugServerUrl;
-      sessionId =
-        envText.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || sessionId;
-    } catch {}
-    fetch(debugServerUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId,
-        runId: "pre-fix",
-        hypothesisId,
-        location,
-        msg,
-        data,
-        ts: Date.now(),
-      }),
-    }).catch(() => {});
-  } catch {}
 }
 
 // Singleton Pool Instances
@@ -294,18 +266,6 @@ function withQueryTimeout(executor, sqlText) {
   let timeoutHandle = null;
   const timeoutPromise = new Promise((_, reject) => {
     timeoutHandle = setTimeout(() => {
-      // #region debug-point E:db-timeout
-      postDebugEvent(
-        "E",
-        "server/db/pool.js:withQueryTimeout",
-        "[DEBUG] DB query timeout fired",
-        {
-          timeoutMs: dbConfig.queryTimeout,
-          elapsedMs: Date.now() - startedAt,
-          sqlPreview: previewSql(sqlText),
-        },
-      );
-      // #endregion
       const timeoutError = new Error(
         `Database query timeout after ${dbConfig.queryTimeout}ms`,
       );
@@ -404,41 +364,8 @@ async function ensurePool(forceReconnect = false) {
 // Safely executes operations using the pool and handles reconnection retries.
 async function withPoolOperation(operationName, executor, options = {}) {
   const { sqlText = null, retryOnReconnect = true } = options;
-  const startedAt = Date.now();
-  // #region debug-point C:db-operation-start
-  postDebugEvent(
-    "C",
-    "server/db/pool.js:withPoolOperation",
-    "[DEBUG] DB operation start",
-    {
-      operationName,
-      sqlPreview: previewSql(sqlText || operationName),
-      poolStatus: activePool
-        ? "active"
-        : activePoolPromise
-          ? "connecting"
-          : "empty",
-      dbStateStatus: dbState.status,
-    },
-  );
-  // #endregion
   const currentPool = await ensurePool();
   if (!currentPool) {
-    // #region debug-point D:pool-unavailable
-    postDebugEvent(
-      "D",
-      "server/db/pool.js:withPoolOperation",
-      "[DEBUG] DB pool unavailable",
-      {
-        operationName,
-        sqlPreview: previewSql(sqlText || operationName),
-        elapsedMs: Date.now() - startedAt,
-        dbStateStatus: dbState.status,
-        dbErrorCode: dbState.lastError?.code || null,
-        dbErrorMessage: dbState.lastError?.message || null,
-      },
-    );
-    // #endregion
     throw createDbUnavailableError();
   }
 
@@ -450,34 +377,8 @@ async function withPoolOperation(operationName, executor, options = {}) {
     if (operationName === "db-health-check") {
       setDbSuccess();
     }
-    // #region debug-point C:db-operation-success
-    postDebugEvent(
-      "C",
-      "server/db/pool.js:withPoolOperation",
-      "[DEBUG] DB operation success",
-      {
-        operationName,
-        sqlPreview: previewSql(sqlText || operationName),
-        elapsedMs: Date.now() - startedAt,
-      },
-    );
-    // #endregion
     return result;
   } catch (err) {
-    // #region debug-point D:db-operation-error
-    postDebugEvent(
-      "D",
-      "server/db/pool.js:withPoolOperation",
-      "[DEBUG] DB operation error",
-      {
-        operationName,
-        sqlPreview: previewSql(sqlText || operationName),
-        elapsedMs: Date.now() - startedAt,
-        errorCode: err?.code || null,
-        errorMessage: err?.message || String(err),
-      },
-    );
-    // #endregion
     if (isDbConnectionFailure(err)) {
       setDbFailure(err);
       logDbError(`${operationName} failed`, err);

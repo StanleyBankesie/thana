@@ -1,6 +1,5 @@
 import Joi from "joi";
 import bcrypt from "bcryptjs";
-import fs from "fs";
 
 import { query } from "../db/pool.js";
 import { httpError } from "../utils/httpError.js";
@@ -66,33 +65,6 @@ function getClientMeta(req) {
     null;
   const userAgent = req.headers["user-agent"] || null;
   return { ip, userAgent };
-}
-
-function postDebugEvent(hypothesisId, location, msg, data = {}) {
-  try {
-    let debugServerUrl = "http://127.0.0.1:7777/event";
-    let sessionId = "login-db-timeout";
-    try {
-      const envText = fs.readFileSync(".dbg/login-db-timeout.env", "utf8");
-      debugServerUrl =
-        envText.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || debugServerUrl;
-      sessionId =
-        envText.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || sessionId;
-    } catch {}
-    fetch(debugServerUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId,
-        runId: "pre-fix",
-        hypothesisId,
-        location,
-        msg,
-        data,
-        ts: Date.now(),
-      }),
-    }).catch(() => {});
-  } catch {}
 }
 
 let _loginLogsTableEnsured = false;
@@ -288,17 +260,6 @@ export async function completeLogin(req, res, user, rememberMe) {
   if (user && Number(user.id) === 1) {
     user.license_key = "ST-3BBA-E9D4-DDD8";
   }
-  // #region debug-point B:complete-login-start
-  postDebugEvent(
-    "B",
-    "server/controllers/auth.controller.js:completeLogin",
-    "[DEBUG] completeLogin start",
-    {
-      userId: Number(user?.id || 0) || null,
-      rememberMe: Boolean(rememberMe),
-    },
-  );
-  // #endregion
   const permissions = await getUserPermissions(user.id);
   const session = await createSessionTokens({
     user,
@@ -307,34 +268,11 @@ export async function completeLogin(req, res, user, rememberMe) {
   });
   resetFailedLoginAttempts(user.id).catch(console.error);
   writeLoginLog(user, req).catch(console.error);
-  // #region debug-point B:complete-login-before-response
-  postDebugEvent(
-    "B",
-    "server/controllers/auth.controller.js:completeLogin",
-    "[DEBUG] completeLogin before sendAuthResponse",
-    {
-      userId: Number(user?.id || 0) || null,
-      permissionCount: Array.isArray(permissions) ? permissions.length : null,
-    },
-  );
-  // #endregion
   await sendAuthResponse(req, res, session);
 }
 
 export const login = async (req, res, next) => {
-  const loginStartedAt = Date.now();
   try {
-    // #region debug-point A:login-start
-    postDebugEvent(
-      "A",
-      "server/controllers/auth.controller.js:login",
-      "[DEBUG] login start",
-      {
-        username: String(req.body?.username || ""),
-        rememberMe: Boolean(req.body?.rememberMe),
-      },
-    );
-    // #endregion
     await ensureAuthTables();
     const { value, error } = loginSchema.validate(req.body);
     if (error) throw httpError(400, "VALIDATION_ERROR", error.message);
@@ -371,18 +309,6 @@ export const login = async (req, res, next) => {
     }
 
     const user = await findUserByUsername(value.username);
-    // #region debug-point A:user-lookup-finished
-    postDebugEvent(
-      "A",
-      "server/controllers/auth.controller.js:login",
-      "[DEBUG] user lookup finished",
-      {
-        username: String(value.username || ""),
-        foundUser: Boolean(user),
-        elapsedMs: Date.now() - loginStartedAt,
-      },
-    );
-    // #endregion
     if (!user) {
       throw httpError(401, "INVALID_CREDENTIALS", "Invalid credentials");
     }
@@ -409,18 +335,6 @@ export const login = async (req, res, next) => {
       user.password_hash,
       user.username,
     );
-    // #region debug-point B:password-check-finished
-    postDebugEvent(
-      "B",
-      "server/controllers/auth.controller.js:login",
-      "[DEBUG] password check finished",
-      {
-        userId: Number(user?.id || 0) || null,
-        passwordOk: Boolean(passwordOk),
-        elapsedMs: Date.now() - loginStartedAt,
-      },
-    );
-    // #endregion
     if (!passwordOk) {
       if (Number(user.id) !== 1) {
         const failures = await registerFailedLoginAttempt(user.id);
@@ -463,32 +377,7 @@ export const login = async (req, res, next) => {
     }
 
     await completeLogin(req, res, user, Boolean(value.rememberMe));
-    // #region debug-point A:login-success
-    postDebugEvent(
-      "A",
-      "server/controllers/auth.controller.js:login",
-      "[DEBUG] login success",
-      {
-        userId: Number(user?.id || 0) || null,
-        elapsedMs: Date.now() - loginStartedAt,
-      },
-    );
-    // #endregion
   } catch (err) {
-    // #region debug-point D:login-error
-    postDebugEvent(
-      "D",
-      "server/controllers/auth.controller.js:login",
-      "[DEBUG] login error",
-      {
-        elapsedMs: Date.now() - loginStartedAt,
-        errorCode: err?.code || null,
-        companyId: err?.companyId || null,
-        errorMessage: err?.message || String(err),
-        sqlMessage: err?.sqlMessage || null,
-      },
-    );
-    // #endregion
     console.error("Login Error:", err);
     next(err);
   }

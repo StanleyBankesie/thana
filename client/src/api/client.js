@@ -350,26 +350,30 @@ export function isUnreachableOrOffline(error) {
     return true;
   }
   if (!error) return false;
+  const code = String(error.code || "").toUpperCase();
+  const msg = String(error.message || "");
+  if (
+    code === "ECONNABORTED" ||
+    code === "ETIMEDOUT" ||
+    /timeout\s+of/i.test(msg)
+  ) {
+    return false;
+  }
   if (!error.response) {
     return true;
   }
-  const status = Number(error.response.status) || 0;
-  if (status === 0 || status === 502 || status === 503 || status === 504) {
+  if (Number(error.response.status) === 0) {
     return true;
   }
-  const code = String(error.code || "").toUpperCase();
   if (
     code === "ERR_NETWORK" ||
     code === "ECONNREFUSED" ||
     code === "ENOTFOUND" ||
-    code === "ETIMEDOUT" ||
-    code === "ECONNABORTED" ||
     code === "EHOSTUNREACH" ||
     code === "ENETUNREACH"
   ) {
     return true;
   }
-  const msg = String(error.message || "");
   if (
     /network\s*error/i.test(msg) ||
     /failed\s*to\s*fetch/i.test(msg) ||
@@ -378,19 +382,36 @@ export function isUnreachableOrOffline(error) {
   ) {
     return true;
   }
-  const data = error.response.data;
-  if (typeof data === "string") {
-    if (
-      /502\s*bad\s*gateway/i.test(data) ||
+  return false;
+}
+
+function isTimeoutOrGatewayError(error) {
+  if (!error) return null;
+  const code = String(error.code || "").toUpperCase();
+  const msg = String(error.message || "");
+  if (
+    code === "ECONNABORTED" ||
+    code === "ETIMEDOUT" ||
+    /timeout\s+of/i.test(msg)
+  ) {
+    return "Request timed out. The server is taking too long to respond.";
+  }
+  const status = Number(error.response?.status) || 0;
+  if (status === 502 || status === 503 || status === 504) {
+    return "Server is temporarily unavailable. Please try again shortly.";
+  }
+  const data = error.response?.data;
+  if (
+    typeof data === "string" &&
+    (/502\s*bad\s*gateway/i.test(data) ||
       /503\s*service\s*unavailable/i.test(data) ||
       /504\s*gateway\s*time-?out/i.test(data) ||
       /web\s*server\s*is\s*down/i.test(data) ||
-      /backend\s*connection\s*failed/i.test(data)
-    ) {
-      return true;
-    }
+      /backend\s*connection\s*failed/i.test(data))
+  ) {
+    return "Server is temporarily unavailable. Please try again shortly.";
   }
-  return false;
+  return null;
 }
 
 export function resolveMeaningfulErrorMessage(data, status) {
@@ -551,7 +572,7 @@ api.interceptors.response.use(
       }
     }
 
-    // 1. Detect if the system is offline or unable to access the backend/server
+    // 1. Detect if the system is truly offline or cannot reach the network
     if (isUnreachableOrOffline(error)) {
       const offlineMessage = "No internet access";
       const normalizedResponse = error?.response
@@ -581,6 +602,31 @@ api.interceptors.response.use(
         config: error?.config,
         isAxiosError: true,
         code: error?.code || "ERR_NETWORK",
+      });
+    }
+
+    // 1b. Distinguish server/gateway errors & timeouts from "No internet access"
+    const gatewayOrTimeoutMsg = isTimeoutOrGatewayError(error);
+    if (gatewayOrTimeoutMsg) {
+      const normalizedResponse = error?.response
+        ? {
+            ...error.response,
+            data:
+              typeof error.response.data === "object" && error.response.data !== null
+                ? {
+                    ...error.response.data,
+                    message: gatewayOrTimeoutMsg,
+                  }
+                : { message: gatewayOrTimeoutMsg },
+          }
+        : error?.response;
+
+      return Promise.reject({
+        ...(error || {}),
+        message: gatewayOrTimeoutMsg,
+        response: normalizedResponse,
+        config: error?.config,
+        isAxiosError: true,
       });
     }
 
@@ -650,11 +696,11 @@ export function setUserHeader(user) {
 const inflightGets = new Map();
 const MAX_CONCURRENT_GETS = Math.max(
   1,
-  Number(import.meta.env.VITE_MAX_CONCURRENT_GETS || 1), // Reduced to 1 to bypass strict ModSecurity rules
+  Number(import.meta.env.VITE_MAX_CONCURRENT_GETS || 3),
 );
 const GET_RETRY_LIMIT = Math.max(
   0,
-  Number(import.meta.env.VITE_GET_RETRY_LIMIT || 2),
+  Number(import.meta.env.VITE_GET_RETRY_LIMIT || 1),
 );
 const FOREGROUND_GET_CONCURRENCY = Math.max(
   1,
@@ -805,18 +851,17 @@ function delay(ms) {
 
 function shouldRetryGet(error, attempt) {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
-  if (attempt >= Math.max(GET_RETRY_LIMIT, 3)) return false; // Ensure we retry at least 3 times
-  if (
-    error?.response?.status === 500 ||
-    error?.response?.status === 502 ||
-    error?.response?.status === 403
-  )
-    return true; // Retry on server/WAF errors
+  if (attempt >= GET_RETRY_LIMIT) return false;
+  if (error?.config?.__skipNetworkRetry === true) return false;
+  const status = Number(error?.response?.status) || 0;
+  // Never retry 403 (WAF/permission) or 500 (server error) to avoid retry storms
+  if (status === 502 || status === 503 || status === 504) {
+    return true;
+  }
   if (error?.response) return false;
   const msg = String(error?.message || "").toLowerCase();
   if (error?.code === "ECONNABORTED" || msg.includes("timeout of"))
     return false;
-  if (error?.config?.__skipNetworkRetry === true) return false;
   return true;
 }
 
@@ -834,7 +879,7 @@ async function runGetRequest(url, config) {
         throw error;
       }
       attempt += 1;
-      await delay(250 * attempt);
+      await delay(400 * attempt);
     }
   }
 }
@@ -922,7 +967,7 @@ api.get = function (url, config) {
     inflightGets.set(cacheKey, promise);
     promise
       .finally(() => {
-        setTimeout(() => inflightGets.delete(cacheKey), 200);
+        setTimeout(() => inflightGets.delete(cacheKey), 1000);
       })
       .catch(() => {});
     return promise;

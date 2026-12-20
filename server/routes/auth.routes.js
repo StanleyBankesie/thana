@@ -47,16 +47,30 @@ router.post("/forgot-password/reset", (req, res, next) =>
 );
 
 
+let _appSettingsTableEnsured = false;
+let _upcomingEventsCache = { data: null, expiresAt: 0 };
+const UPCOMING_EVENTS_CACHE_TTL_MS = 60 * 1000;
+
 router.get("/public/upcoming-events", async (req, res, next) => {
   try {
-    await query(`
-      CREATE TABLE IF NOT EXISTS app_settings (
-        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-        \`key\` VARCHAR(100) NOT NULL UNIQUE,
-        value LONGTEXT NULL,
-        PRIMARY KEY (id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `).catch(() => {});
+    if (
+      _upcomingEventsCache.data &&
+      Date.now() < _upcomingEventsCache.expiresAt
+    ) {
+      return res.json(_upcomingEventsCache.data);
+    }
+
+    if (!_appSettingsTableEnsured) {
+      await query(`
+        CREATE TABLE IF NOT EXISTS app_settings (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          \`key\` VARCHAR(100) NOT NULL UNIQUE,
+          value LONGTEXT NULL,
+          PRIMARY KEY (id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `).catch(() => {});
+      _appSettingsTableEnsured = true;
+    }
     // Announcements
     const annRows = await query("SELECT value FROM app_settings WHERE `key` = 'upcoming_announcements' LIMIT 1").catch(() => []);
     let announcements = [];
@@ -103,7 +117,12 @@ router.get("/public/upcoming-events", async (req, res, next) => {
       ORDER BY MONTH(joining_date), DAY(joining_date)
     `).catch(() => []);
 
-    res.json({ announcements, birthdays: bdRows, anniversaries: anRows });
+    const payload = { announcements, birthdays: bdRows, anniversaries: anRows };
+    _upcomingEventsCache = {
+      data: payload,
+      expiresAt: Date.now() + UPCOMING_EVENTS_CACHE_TTL_MS,
+    };
+    res.json(payload);
   } catch (err) {
     res.json({ announcements: [], birthdays: [], anniversaries: [] });
   }
