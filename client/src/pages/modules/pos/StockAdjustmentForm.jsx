@@ -37,9 +37,7 @@ export default function StockAdjustmentForm() {
   const isView = !isNew && mode === "view";
   const location = useLocation();
   const isPos = location.pathname.startsWith("/pos");
-  const baseRoute = isPos
-    ? (location.pathname.includes("/inventory/stock-adjustments") ? "/pos/inventory/stock-adjustments" : "/pos/stock-adjustments")
-    : "/inventory/stock-adjustments";
+  const baseRoute = isPos ? "/pos" : "/inventory/stock-adjustments";
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -407,7 +405,7 @@ export default function StockAdjustmentForm() {
               </p>
             </div>
             <div className="flex gap-2">
-              <Link to={baseRoute} className="px-3.5 py-1.5 text-sm font-semibold rounded-lg bg-white text-brand hover:bg-slate-100 inline-flex items-center gap-1.5 transition-colors shadow-sm"><ArrowLeft className="w-4 h-4" /><span>Back to List</span></Link>
+              <Link to={baseRoute} className="px-3.5 py-1.5 text-sm font-semibold rounded-lg bg-white text-brand hover:bg-slate-100 inline-flex items-center gap-1.5 transition-colors shadow-sm"><ArrowLeft className="w-4 h-4" /><span>{isPos ? "Back to POS" : "Back to List"}</span></Link>
             </div>
           </div>
         </div>

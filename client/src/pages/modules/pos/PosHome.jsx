@@ -62,9 +62,6 @@ const TransferAcceptanceList = React.lazy(() =>
 const TransferAcceptanceForm = React.lazy(() =>
   import("../inventory/TransferAcceptanceForm.jsx"),
 );
-const StockAdjustmentList = React.lazy(() =>
-  import("../inventory/StockAdjustmentList.jsx"),
-);
 const StockAdjustmentForm = React.lazy(() =>
   import("./StockAdjustmentForm.jsx"),
 );
@@ -877,13 +874,13 @@ export default function PosHome() {
           <Route path="/inventory/stock-transfers/:id" element={<StockTransferForm />} />
           <Route path="/inventory/transfer-acceptance" element={<TransferAcceptanceList />} />
           <Route path="/inventory/transfer-acceptance/:id" element={<TransferAcceptanceForm />} />
-          <Route path="/inventory/stock-adjustments" element={<StockAdjustmentList />} />
+          <Route path="/inventory/stock-adjustments" element={<Navigate to="/pos/inventory/stock-adjustments/new" replace />} />
           <Route path="/inventory/stock-adjustments/new" element={<StockAdjustmentForm />} />
           <Route path="/inventory/stock-adjustments/:id" element={<StockAdjustmentForm />} />
-          <Route path="/stock-adjustments" element={<StockAdjustmentList />} />
+          <Route path="/stock-adjustments" element={<Navigate to="/pos/stock-adjustments/new" replace />} />
           <Route path="/stock-adjustments/new" element={<StockAdjustmentForm />} />
           <Route path="/stock-adjustments/:id" element={<StockAdjustmentForm />} />
-          <Route path="/stock-adjustment" element={<StockAdjustmentList />} />
+          <Route path="/stock-adjustment" element={<Navigate to="/pos/stock-adjustments/new" replace />} />
           <Route path="/stock-adjustment/new" element={<StockAdjustmentForm />} />
           <Route path="/stock-adjustment/:id" element={<StockAdjustmentForm />} />
           <Route path="/inventory/stock-reorder" element={<StockReorderPage />} />
